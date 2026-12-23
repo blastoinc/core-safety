@@ -10,4 +10,4 @@ Lea allowed antes de continuar. El campo proposed muestra la acción recomendada
 
 Envíe el mismo objeto a POST /v1/evaluate para consultar los resultados por capa. Para revisar varios textos, use POST /v1/moderations con `{"input":["Hola","Explique la gravedad"]}`. Cada resultado contiene flagged, categories, category_scores y core_safety.
 
-Consulte GET /health para comprobar el proceso y GET /v1/policy para revisar la configuración. Proteja estas rutas y limite el número de solicitudes.
+Consulte GET /health para comprobar el proceso y GET /v1/policy para revisar la configuración. En Blasto Core, verifique que el campo `mode` tenga el valor predeterminado `enforce`. Proteja estas rutas y limite el número de solicitudes.

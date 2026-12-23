@@ -10,7 +10,6 @@ import { local } from "../src/engine/classifier/heuristic-local.js";
 import { createApp, fast } from "../src/gateway/app.js";
 
 const config = {
-  mode: "enforce",
   backend: local,
   core: "https://example.com",
   audit: () => {},

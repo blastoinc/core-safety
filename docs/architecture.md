@@ -1,6 +1,6 @@
 # How a request travels
 
-The entry points in src/worker.ts and src/server.ts use createApp(config).fetch(request). The handler serves moderation locally, selects a provider by path prefix or forwards to the configured Core destination. Fast routes skip inference. Core requests receive a signature after the decision.
+Every Blasto Core deployment receives traffic through Core Safety in the default `enforce` mode. The entry points in src/worker.ts and src/server.ts use createApp(config).fetch(request). The handler serves moderation locally, selects a provider by path prefix or forwards to the configured Core destination. Fast routes skip inference. Core requests receive a signature after the decision.
 
 1. Normalize the input and inspect both the original and transformed text. Check optional licensed matches and recent category tags. A decisive S1 through S4 result stops classification.
 2. Apply a classifier or ensemble. Map provider labels and scores to local categories. Rules remain in force.

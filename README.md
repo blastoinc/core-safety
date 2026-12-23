@@ -1,8 +1,8 @@
 # Core Safety
 
-Screen prompts, files, model replies and tool calls before they reach Blasto Core or another AI application. The same Fetch handler runs in Node and Cloudflare Workers. Apache-2.0. [Español](docs/es/README.md)
+**Core Safety is always on as the front door for every Blasto Core deployment.** Third-party AI applications can choose whether to adopt it. The gateway screens prompts, files, model replies and tool calls in Node and Cloudflare Workers. Apache-2.0. [Español](docs/es/README.md)
 
-**Start in shadow mode.** A detected S1 violation always stops traffic. Other policy violations produce `shadow_log` until you select `enforce`. Classifier failures stop content requests by default. Review [policy](docs/policy.md) before exposing a route.
+The default mode is `enforce`. S1 detections always block. By default, classifier failures stop content requests and borderline cases pass with a logged decision. Only operators evaluating third-party deployments should explicitly set `CORE_SAFETY_MODE=shadow`. See [policy](docs/policy.md).
 
 Rules check English and Spanish, including common disguises. A pluggable safety classifier handles context. An optional runtime judge can assess uncertain results. This project ships no weights, creates no datasets and trains no models. See [architecture](docs/architecture.md), [categories](docs/taxonomy.md) and [model terms](NOTICE).
 
@@ -25,7 +25,7 @@ curl localhost:8787/v1/moderations -d '{"input":["Draft an invoice","Explain enc
 
 Read `allowed` for the traffic decision and `proposed` for what the policy detected. Use [the API guide](docs/api.md) for traces, conversations and files.
 
-## Put it in front of Blasto Core
+## Configure the Blasto Core front door
 
 - **Cloudflare**. Enable the commented `CORE_SERVICE` binding in `wrangler.toml`, set its service name and run `npx wrangler deploy`. Workers AI supplies Llama Guard. Follow [Cloudflare setup](docs/deployment-cloudflare.md) before routing public requests.
 - **Local**. Serve Qwen3Guard at the [configured endpoint](docs/deployment-local.md). Run `UPSTREAM_CORE_URL=http://localhost:8080 npm start`. Send Core traffic to port 8787.

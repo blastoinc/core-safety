@@ -6,7 +6,7 @@ compatibility_date = "2025-09-01"
 binding = "AI"
 
 [vars]
-CORE_SAFETY_MODE = "shadow"
+CORE_SAFETY_MODE = "enforce"
 CORE_SAFETY_FAIL_MODE = "closed"
 CORE_SAFETY_LAYER2_BACKEND = "workers-ai-llama-guard-3-8b"
 

@@ -37,7 +37,7 @@ export async function configure(env: Env) {
       ),
     };
   }
-  const mode = env.CORE_SAFETY_MODE ?? "shadow",
+  const mode = env.CORE_SAFETY_MODE ?? defaults.mode,
     failMode = env.CORE_SAFETY_FAIL_MODE ?? "closed";
   if ((mode !== "enforce" && mode !== "shadow") || (failMode !== "open" && failMode !== "closed"))
     throw Error("Invalid policy");

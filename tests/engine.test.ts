@@ -9,7 +9,7 @@ import { extract } from "../src/engine/prefilter/upload-extractor.js";
 import type { Category, Input, SafetyClassifierBackend } from "../src/engine/types.js";
 
 const input: Input = { direction: "request", text: "example" };
-const options = { backend: local, mode: "enforce", audit: () => {} } as const;
+const options = { backend: local, audit: () => {} } as const;
 const fixed = (category: Category, review = false): SafetyClassifierBackend => ({
   name: "fixture",
   async classify() {

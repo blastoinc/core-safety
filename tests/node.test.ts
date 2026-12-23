@@ -21,11 +21,15 @@ it("round trips a signed request and blocks harmful egress with a real HTTP upst
   });
   const app = await server({
     CORE_SAFETY_LAYER2_BACKEND: "heuristic-local",
-    CORE_SAFETY_MODE: "enforce",
     UPSTREAM_CORE_URL: await listen(upstream),
   });
   try {
     const url = await listen(app);
+    expect(await (await fetch(`${url}/v1/policy`)).json()).toMatchObject({
+      mode: "enforce",
+      failMode: "closed",
+      borderlineAction: "allow_and_log",
+    });
     const body = JSON.stringify({ prompt: "hola" }),
       path = "/api/tasks/submit";
     const res = await fetch(url + path, { method: "POST", body });

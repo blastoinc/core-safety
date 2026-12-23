@@ -1,6 +1,6 @@
 # Integración con Blasto Core
 
-Configure UPSTREAM_CORE_URL o vincule CORE_SERVICE. Dirija las solicitudes al servicio de seguridad y limite el acceso directo a Core. Verifique la firma, el método, la ruta, el resumen del cuerpo, la vigencia y el identificador de un solo uso. Mantenga los controles de acceso existentes.
+Core Safety permanece activo como punto de entrada obligatorio en todas las implementaciones de Blasto Core. Mantenga el modo predeterminado `enforce`. Configure UPSTREAM_CORE_URL o vincule CORE_SERVICE. Dirija las solicitudes al servicio de seguridad y limite el acceso directo a Core. Verifique la firma, el método, la ruta, el resumen del cuerpo, la vigencia y el identificador de un solo uso. Mantenga los controles de acceso existentes.
 
 Las rutas de estado, inicio de sesión y eventos pasan sin análisis de contenido. Las tareas, respuestas, cargas de archivos e instrucciones de herramientas se revisan antes de enviarse. Revise también las herramientas antes de ejecutarlas.
 

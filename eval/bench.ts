@@ -98,7 +98,6 @@ for (const name of v.backends.split(",")) {
     ? [runtimeJudge(v["judge-provider"], { url: env.JUDGE_URL ?? "", model: env.JUDGE_MODEL })]
     : [];
   const check = engine({
-    mode: "enforce",
     backend: models.length === 1 ? models[0] : ensemble(...models),
     judges,
     audit: () => {},

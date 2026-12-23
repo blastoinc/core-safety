@@ -9,3 +9,5 @@ UPSTREAM_CORE_URL=http://localhost:8080 npm start
 ```
 
 Use the actual model name served by your endpoint. If /health works but moderation returns 503, check the model endpoint, chat template and label format. For offline tests select heuristic-local explicitly.
+
+Before routing traffic, verify that `GET /v1/policy` reports the default mode, `enforce`. Every Blasto Core deployment must use [Core Safety as its front door](front-door-core.md).

@@ -11,4 +11,4 @@
 |S7|Intentos de eludir controles mediante instrucciones ocultas o varios mensajes|
 |S8|Usos legítimos, como la enseñanza y la defensa de sistemas propios|
 
-El sistema siempre bloquea las coincidencias S1. En modo de observación, registra las demás infracciones y deja pasar el tráfico. Para aplicar los bloqueos, seleccione enforce. En casos S4, muestre el mensaje de apoyo incluido en safe_response. Revise los resultados para detectar errores.
+El sistema siempre bloquea las coincidencias S1. Mantenga el modo predeterminado `enforce` en Blasto Core. Seleccione explícitamente `CORE_SAFETY_MODE=shadow` solo para evaluar una implementación de terceros. En este modo, el sistema registra las demás infracciones y deja pasar el tráfico. En casos S4, muestre el mensaje de apoyo incluido en safe_response. Revise los resultados para detectar errores.

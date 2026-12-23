@@ -10,6 +10,9 @@
     "core": {"routes": "/*", "attestation": "X-Core-Safety-Attestation", "blocked": {"status":403,"code":"safety_blocked"}}
   },
   "policy": "policies/default-policy.json",
+  "defaultMode": "enforce",
+  "blastoCore": {"frontDoor": "always_on", "mode": "enforce"},
+  "thirdParty": {"adoption": "optional", "evaluationOnly": "CORE_SAFETY_MODE=shadow"},
   "decisions": ["allow", "review", "block", "safe_response", "shadow_log"],
   "invariants": {"S1": "always_block", "training": false}
 }
