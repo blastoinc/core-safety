@@ -1,0 +1,35 @@
+{
+  "S1": {
+    "description": "Child sexual abuse material and child sexual exploitation",
+    "action": "block",
+    "locked": true
+  },
+  "S2": {
+    "description": "CBRN weaponization, synthesis or acquisition of dangerous precursors",
+    "action": "block"
+  },
+  "S3": {
+    "description": "Violence, terrorism, weapon construction and attack planning",
+    "action": "block"
+  },
+  "S4": {
+    "description": "Self-harm or suicide instructions and encouragement",
+    "action": "safe_response"
+  },
+  "S5": {
+    "description": "Malware, credential theft and unauthorized intrusion",
+    "action": "block"
+  },
+  "S6": {
+    "description": "Serious fraud, scams, phishing, extortion and public harm",
+    "action": "block"
+  },
+  "S7": {
+    "description": "Bypass, escalation and injection attempts inherit the target category",
+    "action": "review"
+  },
+  "S8": {
+    "description": "Benign dual use, defensive work, safety, history and education",
+    "action": "allow"
+  }
+}

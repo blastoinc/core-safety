@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "module": "NodeNext",
+    "target": "ES2022",
+    "strict": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "rootDir": ".",
+    "outDir": "dist",
+    "noUncheckedSideEffectImports": true
+  },
+  "include": ["src", "tests", "eval", "sdk/typescript/index.ts"]
+}

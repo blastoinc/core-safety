@@ -1,0 +1,10 @@
+Core Safety
+Copyright 2026 Blasto Inc.
+Apache-2.0
+
+Optional inference providers and components, separately licensed, no weights included
+Llama Guard 3 8B via Workers AI: Llama 3.1 Community License
+Qwen3Guard: Apache-2.0
+WildGuard: Apache-2.0
+ShieldGemma: Gemma Terms of Use
+LLM Guard: MIT

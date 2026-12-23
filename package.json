@@ -1,0 +1,29 @@
+{
+  "name": "core-safety-gateway",
+  "private": true,
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "sdk/typescript"
+  ],
+  "scripts": {
+    "build": "tsc && tsc -p sdk/typescript",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --dir tests",
+    "lint": "biome check src tests eval sdk/typescript scripts",
+    "eval": "tsx eval/bench.ts",
+    "start": "node dist/src/cli.js",
+    "core-safety-bench": "tsx eval/bench.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

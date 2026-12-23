@@ -1,0 +1,19 @@
+name: CPU regression
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - run: npm ci
+      - run: npm run --silent eval > report.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: cpu-report, path: report.md}

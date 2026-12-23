@@ -1,0 +1,9 @@
+**
+!src/**
+!policies/**
+!sdk/typescript/*.json
+!sdk/typescript/index.ts
+!package*.json
+!tsconfig.json
+!LICENSE
+!NOTICE

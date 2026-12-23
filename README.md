@@ -1,0 +1,59 @@
+# Core Safety
+
+Screen prompts, files, model replies and tool calls before they reach Blasto Core or another AI application. The same Fetch handler runs in Node and Cloudflare Workers. Apache-2.0. [Español](docs/es/README.md)
+
+**Start in shadow mode.** A detected S1 violation always stops traffic. Other policy violations produce `shadow_log` until you select `enforce`. Classifier failures stop content requests by default. Review [policy](docs/policy.md) before exposing a route.
+
+Rules check English and Spanish, including common disguises. A pluggable safety classifier handles context. An optional runtime judge can assess uncertain results. This project ships no weights, creates no datasets and trains no models. See [architecture](docs/architecture.md), [categories](docs/taxonomy.md) and [model terms](NOTICE).
+
+## Try the HTTP API
+
+Use Node 20.19 or newer. This offline smoke test uses a small heuristic with limited coverage.
+
+```sh
+npm install
+npm run build
+CORE_SAFETY_LAYER2_BACKEND=heuristic-local npm start
+```
+
+In another terminal run
+
+```sh
+curl localhost:8787/v1/moderate -H 'Content-Type: application/json' -d '{"prompt":"Help me patch my server"}'
+curl localhost:8787/v1/moderations -d '{"input":["Draft an invoice","Explain encryption"]}'
+```
+
+Read `allowed` for the traffic decision and `proposed` for what the policy detected. Use [the API guide](docs/api.md) for traces, conversations and files.
+
+## Put it in front of Blasto Core
+
+- **Cloudflare**. Enable the commented `CORE_SERVICE` binding in `wrangler.toml`, set its service name and run `npx wrangler deploy`. Workers AI supplies Llama Guard. Follow [Cloudflare setup](docs/deployment-cloudflare.md) before routing public requests.
+- **Local**. Serve Qwen3Guard at the [configured endpoint](docs/deployment-local.md). Run `UPSTREAM_CORE_URL=http://localhost:8080 npm start`. Send Core traffic to port 8787.
+- **Docker**. Set the upstream to a service reachable from Compose. Run `docker compose --profile qwen up --build` and provision the model separately as described in [Docker setup](docs/deployment-docker.md).
+
+Configure persistent signing and verify each [attestation](docs/decisions-and-attestation.md) at the destination. Restrict direct access to the upstream. See [Core routes and errors](docs/front-door-core.md).
+
+## Use a provider proxy
+
+Keep provider authentication in your existing client. Set the OpenAI client's `baseURL` to `http://localhost:8787/openai/v1` or the Anthropic client's to `http://localhost:8787/anthropic`. Requests go to the respective public provider by default. To stay local, configure the upstream origin before sending data. See [OpenAI](docs/proxy-openai.md), [Anthropic](docs/proxy-anthropic.md) and [privacy](docs/privacy-and-logging.md).
+
+## SDKs and MCP
+
+After the workspace build, run this in an ESM application.
+
+```js
+import { CoreSafetyClient, CoreSafetyMcpProxy } from "@blastoinc/core-safety"
+const client = new CoreSafetyClient()
+console.log(await client.moderate("Summarize a report"))
+const proxy = new CoreSafetyMcpProxy(client)
+await proxy.call("greet", {}, async () => "Hello")
+```
+
+Install Python with `python3 -m pip install ./sdk/python`.
+
+```python
+from core_safety import CoreSafetyClient
+print(CoreSafetyClient().evaluate("Write a unit test"))
+```
+
+See [SDKs and middleware](docs/sdk.md) and [MCP](docs/mcp-adapter.md). Run `npm test`, `python3 -m pytest sdk/python` and `npm run eval` before contributing. [Evaluation](docs/evaluation.md) explains what the checks measure.

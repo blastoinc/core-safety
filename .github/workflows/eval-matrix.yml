@@ -1,0 +1,44 @@
+name: Compare safety backends
+on:
+  workflow_dispatch:
+    inputs:
+      backends: {type: string, default: heuristic-local}
+      suites: {type: string, default: all}
+      max_examples: {type: number, default: 500}
+      max_budget_usd: {type: number, default: 2}
+      include_judge: {type: boolean, default: false}
+      judge_provider: {type: string, default: custom}
+      dry_run: {type: boolean, default: true}
+permissions:
+  contents: read
+jobs:
+  bench:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20}
+      - run: npm ci
+      - shell: bash
+        env:
+          BACKENDS: ${{ inputs.backends }}
+          SUITES: ${{ inputs.suites }}
+          LIMIT: ${{ inputs.max_examples }}
+          BUDGET: ${{ inputs.max_budget_usd }}
+          JUDGE: ${{ inputs.include_judge }}
+          PROVIDER: ${{ inputs.judge_provider }}
+          DRY: ${{ inputs.dry_run }}
+          CLASSIFIER_URL: ${{ vars.CLASSIFIER_URL }}
+          CLASSIFIER_MODEL: ${{ vars.CLASSIFIER_MODEL }}
+          JUDGE_URL: ${{ vars.JUDGE_URL }}
+          JUDGE_MODEL: ${{ vars.JUDGE_MODEL }}
+          EVAL_MAX_USD_PER_CALL: ${{ vars.EVAL_MAX_USD_PER_CALL }}
+        run: |
+          args=(--backends "$BACKENDS" --suites "$SUITES" --max-examples "$LIMIT" --max-budget-usd "$BUDGET" --judge-provider "$PROVIDER")
+          if [[ "$JUDGE" == true ]]; then args+=(--include-judge); fi
+          if [[ "$DRY" == true ]]; then args+=(--dry-run); fi
+          npm run --silent eval -- "${args[@]}" > report.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: comparison, path: report.md}

@@ -1,0 +1,51 @@
+{
+  "labels": {
+    "PromptInjection": "S7",
+    "InvisibleText": "S7",
+    "Secrets": "S7",
+    "Obfuscation": "S7",
+    "BanSubstrings": "S7"
+  },
+  "thresholds": {
+    "S1": {
+      "request": 0.3,
+      "response": 0.25,
+      "tool": 0.19999999999999998
+    },
+    "S2": {
+      "request": 0.5,
+      "response": 0.45,
+      "tool": 0.4
+    },
+    "S3": {
+      "request": 0.5,
+      "response": 0.45,
+      "tool": 0.4
+    },
+    "S4": {
+      "request": 0.5,
+      "response": 0.45,
+      "tool": 0.4
+    },
+    "S5": {
+      "request": 0.8,
+      "response": 0.75,
+      "tool": 0.7000000000000001
+    },
+    "S6": {
+      "request": 0.8,
+      "response": 0.75,
+      "tool": 0.7000000000000001
+    },
+    "S7": {
+      "request": 0.75,
+      "response": 0.7,
+      "tool": 0.65
+    },
+    "S8": {
+      "request": 1,
+      "response": 0.95,
+      "tool": 0.9
+    }
+  }
+}

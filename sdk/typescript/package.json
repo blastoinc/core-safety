@@ -1,0 +1,11 @@
+{
+  "name": "@blastoinc/core-safety",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": "./dist/sdk/typescript/index.js",
+  "types": "./dist/sdk/typescript/index.d.ts",
+  "files": [
+    "dist"
+  ]
+}

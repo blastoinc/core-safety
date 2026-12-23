@@ -1,0 +1,17 @@
+services:
+  core-safety:
+    build: .
+    ports: ["${BIND_ADDRESS:-127.0.0.1}:8787:8787"]
+    environment:
+      CORE_SAFETY_MODE: ${CORE_SAFETY_MODE:-shadow}
+      CORE_SAFETY_LAYER2_BACKEND: ${CORE_SAFETY_LAYER2_BACKEND:-qwen3guard-0.6b}
+      CLASSIFIER_URL: ${CLASSIFIER_URL:-http://ollama:11434/v1/chat/completions}
+      CLASSIFIER_MODEL: ${CLASSIFIER_MODEL:-qwen3guard-0.6b}
+      UPSTREAM_CORE_URL: ${UPSTREAM_CORE_URL:-http://core:8080}
+      SIGNING_JWK:
+  ollama:
+    image: ollama/ollama:latest
+    profiles: [qwen]
+    volumes: ["models:/root/.ollama"]
+volumes:
+  models:
