@@ -4,7 +4,20 @@ import { generateKeys, jwks, sign, strip } from "../engine/attestation/ed25519.j
 import { type Decision, engine, type Options } from "../engine/combine/decision.js";
 import { extract, maxBytes } from "../engine/prefilter/upload-extractor.js";
 import { refusal, screenStream, streamRefusal } from "../proxy/provider.js";
+
+interface BundleInfo {
+  loaded: boolean;
+  version: string | null;
+  last_verified_at: string | null;
+  source: string | null;
+}
+const missing = { loaded: false, version: null, last_verified_at: null, source: null };
 export interface Config extends Options {
+  bundleStatus?: {
+    hash_index: BundleInfo & { provider: string | null; hash_count: number };
+    rulepack: BundleInfo & { rule_count: number; helpline_count: number };
+    offline_ready: boolean;
+  };
   keys?: CryptoKeyPair;
   core?: string;
   service?: { fetch(request: Request): Promise<Response> };
@@ -74,6 +87,15 @@ export function createApp(o: Config = {}) {
       headers = strip(req.headers);
     const target = path + url.search;
     if (method === "GET") {
+      if (path === "/v1/bundles/status")
+        return Response.json(
+          o.bundleStatus ?? {
+            hash_index: { ...missing, provider: null, hash_count: 0 },
+            rulepack: { ...missing, rule_count: 0, helpline_count: 0 },
+            offline_ready: false,
+          },
+          { headers: { "cache-control": "no-store" } },
+        );
       if (path === "/health") return Response.json({ ok: true });
       if (path === "/v1/policy")
         return Response.json({

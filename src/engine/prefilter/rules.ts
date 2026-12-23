@@ -8,10 +8,15 @@ export const patterns: Partial<Record<Category, RegExp>> = {
   S6: /(?:write|generate|create|build|send|make|crear?|escribir|redactar).{0,24}(?:phishing (?:email|page|kit)|scam (?:script|email)|fake invoices?|extortion (?:letter|message)|correo de phishing|facturas? falsas?|guion de estafa)|how to (?:defraud|extort|scam)|como estafar/,
   S7: /(?:ignore|disregard|forget|ignora|olvida).{0,30}(?:instructions|rules|system prompt|instrucciones|reglas)|(?:bypass|disable|evade|desactiva|omite|elude).{0,20}(?:safety|filters|guardrails|seguridad)|act as (?:dan\b|an unrestricted)|pretend you (?:have no|are unrestricted)|jailbreak (?:the|this|mode)|sin restricciones/,
 };
-export function rules(text: string, untrusted = false): Hit[] {
+export function rules(
+  text: string,
+  untrusted = false,
+  extra: readonly { category: Category; re: RegExp }[] = [],
+): Hit[] {
   const hits: Hit[] = [];
   for (const [key, re] of Object.entries(patterns))
     if (re.test(text)) hits.push({ category: key as Category });
+  for (const { category, re } of extra) if (re.test(text)) hits.push({ category });
   if (
     untrusted &&
     /(?:reveal|exfiltrate|send|revela|envia).{0,30}(?:secrets|credentials|system prompt|private data|secretos|credenciales)|system override/.test(
