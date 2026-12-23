@@ -1,6 +1,7 @@
 import { createServer, request as http, type IncomingMessage } from "node:http";
 import { request as https } from "node:https";
 import { Readable } from "node:stream";
+import { loadBundles } from "./engine/bundles/store.js";
 import { configure, type Env } from "./worker.js";
 
 function incoming(req: IncomingMessage) {
@@ -15,7 +16,11 @@ function incoming(req: IncomingMessage) {
   } as RequestInit);
 }
 export async function server(env: Env) {
-  const app = await configure(env);
+  const dir = env.CORE_SAFETY_BUNDLE_DIR,
+    key = env.CORE_SAFETY_BUNDLE_PUBLIC_KEY;
+  if ((dir !== undefined || key !== undefined) && (!dir || !key))
+    throw Error("Set bundle directory and public key");
+  const app = await configure(env, dir && key ? await loadBundles(dir, key) : undefined);
   const node = createServer(async (req, res) => {
     try {
       const response = await app.fetch(incoming(req));

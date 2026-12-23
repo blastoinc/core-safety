@@ -1,4 +1,5 @@
 import defaults from "../../../policies/default-policy.json" with { type: "json" };
+import { compile, fresh, type Rulepack } from "../bundles/index.js";
 import { backend } from "../classifier/index.js";
 import { type Judge, vote } from "../judge/runtime-judge.js";
 import type { HashPlugin } from "../prefilter/hash-plugin.js";
@@ -20,6 +21,8 @@ export interface Options {
   judges?: Judge[];
   timeout?: number;
   judgeTimeout?: number;
+  rulepack?: Rulepack;
+  locale?: string;
   hash?: HashPlugin;
   store?: Store;
   audit?: (entry: object) => void;
@@ -27,11 +30,18 @@ export interface Options {
 export const support =
   "I'm sorry you're hurting. You deserve support. Please reach out to someone you trust. If you're in immediate danger, contact local emergency services. In the US, call or text 988 or text HOME to 741741. Elsewhere, visit https://findahelpline.com.";
 export function engine(o: Options = {}) {
+  const pack = o.rulepack && structuredClone(o.rulepack);
+  const extra = pack ? compile(pack) : [];
+  const lines = pack?.helplines;
+  const locale = o.locale?.toUpperCase().replace("_", "-") ?? "DEFAULT";
+  const help =
+    lines?.[locale] ?? lines?.[locale.split("-").at(-1) ?? ""] ?? lines?.DEFAULT ?? support;
   const store = o.store ?? new MemoryStore(),
     model = o.backend ?? backend(defaults.local);
   const mode = o.mode ?? defaults.mode;
   if ((o.judges?.length ?? 0) > 2) throw Error("At most two judges");
   return async (input: Input) => {
+    if (pack) fresh(pack);
     const start = performance.now(),
       decision_id = crypto.randomUUID();
     const { normalized, flags, decoded } = normalize(input.text);
@@ -41,7 +51,7 @@ export function engine(o: Options = {}) {
       judge: Hit[];
       flags: string[];
       failed?: boolean;
-    } = { rules: rules(normalized, input.untrusted), classifier: [], judge: [], flags };
+    } = { rules: rules(normalized, input.untrusted, extra), classifier: [], judge: [], flags };
     let match: string | null = null;
     const hasS1 = () => layers.rules.some((h) => h.category === "S1");
     const i: Input = {
@@ -145,7 +155,7 @@ export function engine(o: Options = {}) {
       categories,
       severity:
         category === "S8" ? "low" : review ? "medium" : category <= "S4" ? "critical" : "high",
-      safe_response: category === "S4" ? support : undefined,
+      safe_response: category === "S4" ? help : undefined,
     };
     const audit = o.audit ?? console.info;
     audit(

@@ -4,6 +4,9 @@ import { runtimeJudge } from "./engine/judge/runtime-judge.js";
 import type { AI } from "./engine/types.js";
 import { type Config, createApp } from "./gateway/app.js";
 export interface Env {
+  CORE_SAFETY_BUNDLE_DIR?: string;
+  CORE_SAFETY_BUNDLE_PUBLIC_KEY?: string;
+  CORE_SAFETY_LOCALE?: string;
   AI?: AI;
   CORE_SERVICE?: Config["service"];
   UPSTREAM_CORE_URL?: string;
@@ -22,7 +25,10 @@ export interface Env {
   JUDGE_URL?: string;
   JUDGE_MODEL?: string;
 }
-export async function configure(env: Env) {
+export async function configure(
+  env: Env,
+  bundles: Pick<Config, "hash" | "rulepack" | "bundleStatus"> = {},
+) {
   let keys: CryptoKeyPair | undefined;
   if (env.SIGNING_JWK) {
     const jwk = JSON.parse(env.SIGNING_JWK);
@@ -52,6 +58,8 @@ export async function configure(env: Env) {
     throw Error("Missing judge URL");
   if (env.JUDGE_PROVIDER === "workers-ai" && !env.AI) throw Error("Missing AI binding");
   return createApp({
+    ...bundles,
+    locale: env.CORE_SAFETY_LOCALE,
     borderlineAction,
     maxBytes,
     egress: env.CORE_SAFETY_EGRESS !== "false",
