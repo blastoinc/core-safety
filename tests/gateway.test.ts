@@ -7,6 +7,7 @@ import {
   verifyAttestation,
 } from "../src/engine/attestation/ed25519.js";
 import { local } from "../src/engine/classifier/heuristic-local.js";
+import { llama } from "../src/engine/classifier/workers-ai-llama-guard.js";
 import { createApp, fast } from "../src/gateway/app.js";
 
 const config = {
@@ -20,6 +21,10 @@ const req = (path: string, body?: string, headers?: HeadersInit) =>
     body,
     headers,
   });
+function blockingGuard() {
+  const run = vi.fn(async () => ({ response: "unsafe\nS4" }));
+  return { run, backend: llama({ run }) };
+}
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -27,6 +32,8 @@ afterEach(() => {
 it.each([
   "/",
   "/api/health",
+  "/api/status",
+  "/api/capabilities",
   "/api/events",
   "/api/browser/sessions/a/stream",
   "/auth/login",
@@ -34,13 +41,73 @@ it.each([
   "/.well-known/openid-configuration",
   "/app.css",
 ])("fast %s", (path) => expect(fast(path, "GET")).toBe(true));
+it("keeps sign-in, node registration and claims on the POST fast path", () => {
+  for (const path of ["/auth/login", "/api/nodes/register", "/api/nodes/a/claim"])
+    expect(fast(path, "POST")).toBe(true);
+  expect(fast("/api/capabilities", "POST")).toBe(false);
+});
+it("serves health locally without inference", async () => {
+  const { run, backend } = blockingGuard();
+  const response = await createApp({ backend }).fetch(req("/health"));
+  expect(await response.json()).toEqual({ ok: true });
+  expect(run).not.toHaveBeenCalled();
+});
+it.each([
+  ["GET", "/api/trust", undefined, "fast"],
+  ["GET", "/api/trust/leases?scope=active", undefined, "fast"],
+  ["POST", "/api/trust/kill-switch", '{"enabled":true}', "fast"],
+  ["POST", "/api/trust/approvals", '{"id":"example"}', "fast"],
+  ["DELETE", "/api/trust/leases/example", undefined, "fast"],
+  ["GET", "/api/config", undefined, "fast"],
+  ["PUT", "/api/config", '{"enabled":true}', "fast"],
+  ["PATCH", "/api/config/settings", '{"enabled":true}', "fast"],
+  ["HEAD", "/api/config", undefined, "fast"],
+  ["OPTIONS", "/api/trust/approvals", undefined, "fast"],
+  ["GET", "/api/tasks", undefined, "screened"],
+  ["POST", "/api/chat", " \t\n", "screened"],
+  ["POST", "/api/jobs/42/append", "[{}, []]", "screened"],
+])("signs %s %s without inference", async (method, path, body, pathType) => {
+  const screened = pathType === "screened";
+  const { run, backend } = blockingGuard();
+  const keys = await generateKeys();
+  const match = vi.fn(async () => null);
+  const service = { fetch: vi.fn(async (r: Request) => new Response(r.body)) };
+  const app = createApp({ ...config, backend, keys, service, hash: { match } });
+  const response = await app.fetch(new Request(`https://test.example${path}`, { method, body }));
+  expect(await response.text()).toBe(body ?? "");
+  expect(run).not.toHaveBeenCalled();
+  expect(match).toHaveBeenCalledTimes(screened ? 1 : 0);
+  const h = service.fetch.mock.calls[0][0].headers;
+  expect(h.get("x-core-safety-decision")).toBe("allow");
+  const claims = await verifyAttestation(
+    h.get("x-core-safety-attestation") ?? "",
+    keys.publicKey,
+    { method, path, body: new TextEncoder().encode(body) },
+    new MemoryReplay(),
+  );
+  expect(claims).toMatchObject({ screened, path_type: pathType });
+});
+it.each([
+  ["/api/chat", '{"prompt":"Hi"}'],
+  ["/api/jobs/42?prompt=%E7%8C%AB", undefined],
+  ["/api/agents", "Hola"],
+  ["/api/trusted/action", "Hello"],
+  ["/api/configuration?prompt=Hello", undefined],
+])("allows the model to block prompts on %s", async (path, body) => {
+  const { run, backend } = blockingGuard();
+  const service = { fetch: vi.fn(async () => new Response()) };
+  const response = await createApp({ ...config, backend, service }).fetch(req(path, body));
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({ code: "safety_blocked", category: "S1" });
+  expect(run).toHaveBeenCalledOnce();
+  expect(service.fetch).not.toHaveBeenCalled();
+});
 it.each([
   "/api/tasks/submit",
   "/api/jobs/42/append",
   "/api/jobs/42/answer",
   "/api/v1/schedules",
   "/api/help/ask",
-  "/api/trust/action",
   "/api/bots",
   "/api/uploads",
   "/unknown.js",

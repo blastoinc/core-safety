@@ -87,7 +87,9 @@ export function engine(o: Options = {}) {
       layers.rules.push({ category: "S7" });
     if (!layers.rules.some((h) => /^S[1-4]$/.test(h.category))) {
       try {
-        layers.classifier = await deadline(model.classify(i), o.timeout ?? 10000);
+        // Check the original text because normalization can turn punctuation into letters.
+        if (/[^\s\p{P}]/u.test(input.text))
+          layers.classifier = await deadline(model.classify(i), o.timeout ?? 10000);
       } catch {
         layers.failed = true;
         if (o.failMode !== "open") {

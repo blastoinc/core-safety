@@ -2,6 +2,8 @@
 
 Core Safety permanece activo como punto de entrada obligatorio en todas las implementaciones de Blasto Core. Mantenga el modo predeterminado `enforce`. Configure UPSTREAM_CORE_URL o vincule CORE_SERVICE. Dirija las solicitudes al servicio de seguridad y limite el acceso directo a Core. Verifique la firma, el método, la ruta, el resumen del cuerpo, la vigencia y el identificador de un solo uso. Mantenga los controles de acceso existentes.
 
-Las rutas de estado, inicio de sesión y eventos pasan sin análisis de contenido. Las tareas, respuestas, cargas de archivos e instrucciones de herramientas se revisan antes de enviarse. Revise también las herramientas antes de ejecutarlas.
+Las rutas de estado, inicio de sesión y eventos pasan sin análisis de contenido. Lo mismo ocurre con las solicitudes de control a `/api/trust`, `/api/config` y sus subrutas. La puerta de enlace firma estas solicitudes con `screened=false` y Core sigue verificando los permisos. No envíe instrucciones de usuario por estas rutas.
+
+La puerta de enlace revisa los mensajes, las tareas, las respuestas, los archivos y las instrucciones de herramientas antes de enviarlos. Incluye en el análisis los valores de los parámetros de consulta. Si el texto está vacío o solo contiene espacios en blanco, signos de puntuación o delimitadores JSON, se omite el clasificador. Se mantienen los filtros previos, las reglas y las comprobaciones de huellas configuradas. La firma conserva `screened=true`. Revise también las herramientas antes de ejecutarlas.
 
 Si recibe un error 403 con safety_blocked, muestre safe_response si está disponible. En caso contrario, muestre el motivo. Si recibe un error 503, vuelva a intentarlo más tarde sin omitir la revisión.
