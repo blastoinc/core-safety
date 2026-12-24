@@ -2,6 +2,8 @@
 
 ## Unreleased (0.1.1)
 
+Removed unused TypeScript helpers, an unused taxonomy file and leftover Blasto imports after the conversion. Combine now always settles layer evidence. Decisions, refusals and fail-closed behavior are unchanged.
+
 Core Safety is always on as the front door for every Blasto Core deployment. Third-party AI applications can choose whether to adopt it. The default mode changed from `shadow` to `enforce`. Remove any existing shadow override from Blasto Core. Only operators evaluating third-party deployments should explicitly set `CORE_SAFETY_MODE=shadow`. S1 always blocks. Content requests still fail closed by default, and borderline cases pass with a logged decision.
 
 The gateway and safety engine now run in Blasto. The modules in `blasto/` hold the rules, text cleanup, classifier and judge handling, decisions, bundle checks, commands, API shapes and routing. TypeScript keeps network, storage and signing work. The routes and reply formats are unchanged. Large uploads take longer to check than before.

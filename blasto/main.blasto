@@ -1,7 +1,7 @@
 import { Evidence, Layers, Hit, combine, score, severity, resolve, triage, needsJudge, settle, helpline, supportText } from "./decision.blasto";
 import { normalize, decodeStep, wordsStep, refineStep, dropTags, joinLetters, backward, rotate } from "./normalizer.blasto";
 import { scanRules, scanPack, maxChecks, ruleCategories, packPattern, heuristic, heuristicHits, traits } from "./rules.blasto";
-import { topicOf, turnSignals, nextTurn, turnWindow } from "./turns.blasto";
+import { turnSignals, nextTurn, turnWindow } from "./turns.blasto";
 import { flattenStep, flattenAll, member, textOf, onlyFields } from "./json.blasto";
 import { matches } from "./pattern.blasto";
 import { maxUpload, printable, uploadKind, htmlStep, pdfStep, pdfString } from "./upload.blasto";
@@ -68,14 +68,9 @@ function main(op: string, value: string, option: string, @stdin input: string): 
 
     // Decisions
     if (op === "combine") {
-        if (option === "") {
-            const evidence: Evidence = JSON.parse(value);
-            console.log(JSON.stringify(combine(evidence)));
-        } else {
-            const layers: Layers = JSON.parse(value);
-            const descriptions: string[] = JSON.parse(option);
-            console.log(settle(layers, descriptions));
-        }
+        const layers: Layers = JSON.parse(value);
+        const descriptions: string[] = JSON.parse(option);
+        console.log(settle(layers, descriptions));
     }
     if (op === "triage") {
         const a: string[] = JSON.parse(value);

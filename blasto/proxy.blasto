@@ -1,4 +1,4 @@
-import { member, parts, flattenAll, cut, textOf, isText } from "./json.blasto";
+import { member, parts, flattenAll } from "./json.blasto";
 
 // The part of a decision that a caller may see.
 export interface Notice {
