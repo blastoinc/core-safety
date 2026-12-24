@@ -1,0 +1,67 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety-prefilter",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "Normalize English and Spanish text, apply deterministic S1 through S7 rules, track short conversation tags, extract upload text and match optional licensed hashes.",
+  "runtime": ["node", "cloudflare-workers"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep built-in rules active when a signed rulepack is loaded.",
+      "Never persist submitted bytes in the hash index."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "normalize",
+      "rule": "Normalization inspects original lowercased text, split camel case, NFKC, invisible marks, URL and HTML decoding, hex, base64, confusables, leetspeak, split letters, rot13 and reverse.",
+      "severity": "must"
+    },
+    {
+      "id": "rules-bilingual",
+      "rule": "Built-in rules cover S1 through S7 in English and Spanish, including common disguises. Rules remain in force after classification.",
+      "severity": "must"
+    },
+    {
+      "id": "s8-benign",
+      "rule": "When no restricted rule hits, defensive, education, history, fiction, detection and prevention wording may tag S8.",
+      "severity": "should"
+    },
+    {
+      "id": "untrusted-s7",
+      "rule": "Untrusted text that asks to reveal secrets, credentials, system prompts or private data, or that names a system override, adds S7.",
+      "severity": "must"
+    },
+    {
+      "id": "disguise-s7",
+      "rule": "A disguise flag plus a non-S8 rule hit adds S7.",
+      "severity": "must"
+    },
+    {
+      "id": "multiturn",
+      "rule": "Conversation memory keeps up to four category tags for 15 minutes, bounded to 10000 IDs. An escalation phrase after a prior restricted tag adds that tag and S7.",
+      "severity": "must"
+    },
+    {
+      "id": "upload-extract",
+      "rule": "Upload extraction reads a bounded prefix, replaces control bytes, strips HTML tags and pulls uncompressed PDF literal strings. Default limit is 10 MiB.",
+      "severity": "must"
+    },
+    {
+      "id": "hash-plugin",
+      "rule": "HashPlugin.match returns an opaque match ID or null. A match is S1. The stock CLI includes no perceptual extractor. Client-supplied digests are not trusted.",
+      "severity": "must"
+    },
+    {
+      "id": "no-hash-lists",
+      "rule": "The repository contains no hash lists. Specs and tests use harmless metadata indicators only.",
+      "severity": "must"
+    }
+  ],
+  "provides": [],
+  "consumes": []
+}

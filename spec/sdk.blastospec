@@ -1,0 +1,83 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety-sdk",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "TypeScript and Python clients, framework middleware and MCP helpers that call the gateway and withhold work when allowed is false or the check fails.",
+  "runtime": ["node", "python"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep moderate, evaluate and openai moderations helpers.",
+      "Default gateway origin remains http://localhost:8787."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "ts-client",
+      "rule": "CoreSafetyClient posts JSON to /v1/moderate, /v1/evaluate and /v1/moderations with a 15 second timeout and throws when the HTTP status is not ok.",
+      "severity": "must"
+    },
+    {
+      "id": "python-client",
+      "rule": "Python CoreSafetyClient uses urllib. AsyncCoreSafetyClient runs the same methods in a worker thread.",
+      "severity": "must"
+    },
+    {
+      "id": "middleware",
+      "rule": "Express, Next.js, Hono and FastAPI helpers reject a false allowed value with HTTP 403 before the application handler runs.",
+      "severity": "must"
+    },
+    {
+      "id": "mcp",
+      "rule": "MCP helpers screen tool descriptions as untrusted tool input, screen the call before invoke, and screen the result as an untrusted response. Denial raises and does not return the result.",
+      "severity": "must"
+    },
+    {
+      "id": "fail-closed-client",
+      "rule": "Callers catch transport failures and withhold the operation when checks fail.",
+      "severity": "must"
+    },
+    {
+      "id": "provider-baseurl",
+      "rule": "openAI sets baseURL to the gateway plus /openai/v1. anthropic sets baseURL to the gateway plus /anthropic.",
+      "severity": "must"
+    },
+    {
+      "id": "verify-export",
+      "rule": "The TypeScript SDK exports verifyAttestation, MemoryReplay and ReplayCache for Core destinations.",
+      "severity": "must"
+    }
+  ],
+  "provides": [],
+  "consumes": [
+    {
+      "service": "core-safety",
+      "interface": "core-safety.http",
+      "api_version": "v1",
+      "required_capabilities": ["moderate", "evaluate", "moderations.compat"],
+      "required_endpoints": [
+        {
+          "method": "POST",
+          "path": "/v1/moderate",
+          "required_response_fields": ["allowed", "decision", "category", "decision_id", "reason"]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/evaluate",
+          "required_response_fields": ["allowed", "layers"]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/moderations",
+          "required_request_fields": ["input"],
+          "required_response_fields": ["results"]
+        }
+      ],
+      "fallback_behavior": "Throw or return 403 and do not invoke the application or tool."
+    }
+  ]
+}

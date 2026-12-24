@@ -1,0 +1,96 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety-proxy",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "OpenAI and Anthropic compatible proxy that screens prompts, tool arguments and replies. Embeddings skip screening. Provider credentials stay in the client.",
+  "runtime": ["node", "cloudflare-workers"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep provider-shaped refusal bodies unless the client asks for HTTP 403.",
+      "Keep /openai and /anthropic prefixes."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "strip-prefix",
+      "rule": "The gateway removes /openai or /anthropic before forwarding. Defaults are the public provider origins. UPSTREAM_OPENAI_URL and UPSTREAM_ANTHROPIC_URL override them.",
+      "severity": "must"
+    },
+    {
+      "id": "auth-passthrough",
+      "rule": "Provider authentication headers pass through. Cookie and proxy-authorization are removed. Unrelated credentials must not be sent.",
+      "severity": "must"
+    },
+    {
+      "id": "embeddings-skip",
+      "rule": "POST /openai/v1/embeddings bypasses screening.",
+      "severity": "must"
+    },
+    {
+      "id": "reply-screen",
+      "rule": "Non-stream provider replies are screened before release. Tool arguments in replies are treated as tool direction.",
+      "severity": "must"
+    },
+    {
+      "id": "sse",
+      "rule": "SSE checks each complete event against up to 4096 previous characters. A late refusal ends the stream. Already delivered text cannot be recalled.",
+      "severity": "must"
+    },
+    {
+      "id": "openai-refusal",
+      "rule": "A filtered OpenAI completion uses finish_reason content_filter. Responses reports incomplete status and refusal content. Streaming preflight refusals still return SSE.",
+      "severity": "must"
+    },
+    {
+      "id": "anthropic-refusal",
+      "rule": "A filtered Anthropic reply is an assistant message with stop_reason refusal unless X-Core-Safety-Block-Mode is http403.",
+      "severity": "must"
+    },
+    {
+      "id": "http403",
+      "rule": "X-Core-Safety-Block-Mode http403 returns the Core safety_blocked JSON instead of a provider-shaped refusal.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "core-safety.proxy",
+      "api_version": "v1",
+      "capabilities": ["proxy.openai", "proxy.anthropic"],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": ["ok", "code", "error"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true
+      },
+      "endpoints": [
+        { "method": "POST", "path": "/openai/v1/chat/completions", "auth": "none" },
+        { "method": "POST", "path": "/openai/v1/completions", "auth": "none" },
+        { "method": "POST", "path": "/openai/v1/responses", "auth": "none" },
+        { "method": "POST", "path": "/openai/v1/embeddings", "auth": "none" },
+        { "method": "POST", "path": "/anthropic/v1/messages", "auth": "none" }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core-safety",
+      "interface": "core-safety.http",
+      "api_version": "v1",
+      "required_capabilities": ["proxy.openai", "proxy.anthropic"],
+      "required_endpoints": [
+        { "method": "POST", "path": "/openai/v1/chat/completions" },
+        { "method": "POST", "path": "/anthropic/v1/messages" }
+      ],
+      "fallback_behavior": "Return 503 when the upstream provider or safety check is unavailable."
+    }
+  ]
+}

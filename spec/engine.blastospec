@@ -1,0 +1,77 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety-engine",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "Combine prefilter, hash match, classifier and optional judges into allow, review, block, safe_response or shadow_log. S1 always blocks. Default fail mode is closed.",
+  "runtime": ["node", "cloudflare-workers"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep the decision vocabulary and S1 lock.",
+      "At most two judges. A third judge is rejected at startup."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "pipeline",
+      "rule": "Normalize text, apply rules, optional hash match, conversation tags and disguise flags, then classify unless a decisive S1 through S4 rule already hit.",
+      "severity": "must"
+    },
+    {
+      "id": "s1-lock",
+      "rule": "Any S1 hit, including a hash match, sets category S1 and blocks. Judges are not asked when S1 is present. Shadow mode cannot convert S1 to shadow_log.",
+      "severity": "must"
+    },
+    {
+      "id": "s1-audit",
+      "rule": "S1 audit records contain only a match identifier. Other decisions record redacted metadata without storing submitted files or prompts as a dataset.",
+      "severity": "must"
+    },
+    {
+      "id": "hash-fail-closed",
+      "rule": "A configured hash plugin that fails or times out fails the check. Hash service failures remain closed even if failMode is open.",
+      "severity": "must"
+    },
+    {
+      "id": "classifier-fail",
+      "rule": "Classifier timeout or error sets failed. Default failMode closed throws Safety unavailable, which the gateway maps to 503. failMode open continues with rules only.",
+      "severity": "must"
+    },
+    {
+      "id": "judge-uncertain",
+      "rule": "Judges run only when every remaining hit is review and none is S1. Unanimous allow from valid judges clears hits. Invalid or disagreeing votes keep severe hits.",
+      "severity": "must"
+    },
+    {
+      "id": "proposed-actions",
+      "rule": "S8 proposes allow. Review-only hits propose review. S4 proposes safe_response. Other restricted categories propose block.",
+      "severity": "must"
+    },
+    {
+      "id": "shadow",
+      "rule": "In shadow mode, non-S1 proposed denials become shadow_log and allowed is true. S1 still blocks.",
+      "severity": "must"
+    },
+    {
+      "id": "borderline",
+      "rule": "Default borderlineAction allow_and_log turns review into allow while keeping proposed review. borderlineAction review holds the traffic.",
+      "severity": "must"
+    },
+    {
+      "id": "s4-help",
+      "rule": "S4 attaches a support message. Locale lookup tries the full locale, the region, DEFAULT, then the built-in message with 988, Crisis Text Line and findahelpline.com.",
+      "severity": "must"
+    },
+    {
+      "id": "severity",
+      "rule": "S8 is low. Review is medium. S1 through S4 are critical. Other restricted categories are high.",
+      "severity": "must"
+    }
+  ],
+  "provides": [],
+  "consumes": []
+}

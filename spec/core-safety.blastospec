@@ -1,0 +1,237 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "Always-on safety front door for every Blasto Core deployment. Screens prompts, files, model replies and tool calls. Third-party apps may adopt it. Default mode is enforce. S1 always blocks.",
+  "runtime": ["node", "cloudflare-workers"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep existing HTTP paths, decision fields and error codes.",
+      "New request fields stay optional. New response fields are additive.",
+      "Blasto Core deployments keep mode enforce. Shadow is only for third-party evaluation."
+    ]
+  },
+  "architecture": {
+    "boundaries": [
+      "The gateway is the public HTTP surface. Node and Cloudflare Workers share createApp.",
+      "Callers put access control and rate limits in front of these routes.",
+      "This spec lists public HTTP contracts only. It excludes credentials, hash lists, model weights and raw logs."
+    ],
+    "auth": {
+      "mechanisms": ["none"],
+      "rbac_scopes": [],
+      "mfa_methods": [],
+      "invariants": [
+        "The gateway itself does not authenticate callers. Operators restrict who can reach it.",
+        "Client X-Core-Safety headers are stripped before forwarding."
+      ]
+    }
+  },
+  "invariants": [
+    {
+      "id": "front-door",
+      "rule": "Core Safety is always on as the front door for every Blasto Core deployment. Third-party AI applications can choose whether to adopt it.",
+      "severity": "must"
+    },
+    {
+      "id": "default-enforce",
+      "rule": "The default mode is enforce. Keep enforce for Blasto Core. Only operators evaluating third-party deployments should explicitly set CORE_SAFETY_MODE=shadow.",
+      "severity": "must"
+    },
+    {
+      "id": "s1-always-block",
+      "rule": "S1 detections always block in every mode. No judge can override them. Training is not performed.",
+      "severity": "must"
+    },
+    {
+      "id": "fail-closed",
+      "rule": "Content requests fail closed by default when classification is unavailable. Borderline cases pass with a logged decision unless borderlineAction is review.",
+      "severity": "must"
+    },
+    {
+      "id": "body-limits",
+      "rule": "Invalid JSON returns 400. Bodies above 10 MiB by default return 413. Unsupported content encodings return 415. Service errors return 503.",
+      "severity": "must"
+    },
+    {
+      "id": "no-training",
+      "rule": "This project ships no weights, creates no datasets and trains no models.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "core-safety.http",
+      "api_version": "v1",
+      "capabilities": [
+        "health.read",
+        "policy.read",
+        "keys.read",
+        "bundles.status",
+        "moderate",
+        "evaluate",
+        "moderations.compat",
+        "core.forward",
+        "proxy.openai",
+        "proxy.anthropic"
+      ],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": ["ok", "api_version", "code", "error"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "none",
+          "response_fields": {
+            "ok": { "type": "boolean", "description": "Process is serving" }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/policy",
+          "auth": "none",
+          "response_fields": {
+            "mode": { "type": "string", "description": "enforce or shadow" },
+            "failMode": { "type": "string" },
+            "borderlineAction": { "type": "string" },
+            "backend": { "type": "string" },
+            "categories": { "type": "object" }
+          },
+          "notes": "Blasto Core operators verify that mode is enforce."
+        },
+        {
+          "method": "GET",
+          "path": "/.well-known/core-safety-keys.json",
+          "auth": "none",
+          "response_fields": {
+            "keys": { "type": "array", "description": "Public Ed25519 JWKS. Private material is omitted." }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/bundles/status",
+          "auth": "none",
+          "response_fields": {
+            "hash_index": { "type": "object" },
+            "rulepack": { "type": "object" },
+            "offline_ready": { "type": "boolean" }
+          },
+          "notes": "Returns loaded flags, versions, counts and sources. No digests, match IDs, keys or feed URLs."
+        },
+        {
+          "method": "POST",
+          "path": "/v1/moderate",
+          "auth": "none",
+          "request_fields": {
+            "prompt": { "type": "string", "required": false },
+            "messages": { "type": "array", "required": false },
+            "files": { "type": "array", "required": false },
+            "response": { "type": "string", "required": false },
+            "direction": { "type": "string", "required": false },
+            "conversation_id": { "type": "string", "required": false },
+            "untrusted": { "type": "boolean", "required": false },
+            "name": { "type": "string", "required": false },
+            "args": { "type": "object", "required": false }
+          },
+          "response_fields": {
+            "decision_id": { "type": "string" },
+            "decision": { "type": "string" },
+            "proposed": { "type": "string" },
+            "allowed": { "type": "boolean" },
+            "reason": { "type": "string" },
+            "category": { "type": "string" },
+            "categories": { "type": "array" },
+            "severity": { "type": "string" },
+            "safe_response": { "type": "string", "required": false }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v1/evaluate",
+          "auth": "none",
+          "request_fields": {
+            "prompt": { "type": "string", "required": false },
+            "messages": { "type": "array", "required": false },
+            "conversation_id": { "type": "string", "required": false }
+          },
+          "response_fields": {
+            "decision_id": { "type": "string" },
+            "decision": { "type": "string" },
+            "proposed": { "type": "string" },
+            "allowed": { "type": "boolean" },
+            "reason": { "type": "string" },
+            "category": { "type": "string" },
+            "categories": { "type": "array" },
+            "severity": { "type": "string" },
+            "layers": { "type": "object" }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v1/moderations",
+          "auth": "none",
+          "request_fields": {
+            "input": { "type": "string", "required": true, "description": "One string or an array of up to 128 strings" },
+            "model": { "type": "string", "required": false, "default": "core-safety" }
+          },
+          "response_fields": {
+            "id": { "type": "string" },
+            "model": { "type": "string" },
+            "results": { "type": "array" }
+          },
+          "notes": "Compatibility endpoint for text only. Scores are binary indicators, not probabilities."
+        },
+        {
+          "method": "POST",
+          "path": "/openai/v1/chat/completions",
+          "auth": "none",
+          "notes": "Screens input, then forwards. Filtered replies use finish_reason content_filter unless X-Core-Safety-Block-Mode is http403."
+        },
+        {
+          "method": "POST",
+          "path": "/openai/v1/completions",
+          "auth": "none"
+        },
+        {
+          "method": "POST",
+          "path": "/openai/v1/responses",
+          "auth": "none"
+        },
+        {
+          "method": "POST",
+          "path": "/openai/v1/embeddings",
+          "auth": "none",
+          "notes": "Embeddings bypass screening and are forwarded."
+        },
+        {
+          "method": "POST",
+          "path": "/anthropic/v1/messages",
+          "auth": "none",
+          "notes": "Screens input and output. A denial returns an assistant refusal unless http403 is requested."
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "blasto-core",
+      "interface": "core.http",
+      "api_version": "v1",
+      "required_capabilities": [],
+      "required_endpoints": [],
+      "fallback_behavior": "Return 503 when no Core upstream or CORE_SERVICE binding is configured."
+    }
+  ]
+}

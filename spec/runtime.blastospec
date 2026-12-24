@@ -1,0 +1,104 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety-runtime",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "Node HTTP server and Cloudflare Worker entry points that share configure and createApp. Default listen address is localhost port 8787. Invalid mode or fail mode is rejected.",
+  "runtime": ["node", "cloudflare-workers"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep Node and Worker behavior aligned for shared routes.",
+      "Keep CORE_SAFETY_MODE default enforce."
+    ]
+  },
+  "architecture": {
+    "boundaries": [
+      "src/server.ts serves Node. src/worker.ts serves Cloudflare Workers.",
+      "WebSocket upgrades on Node are signed and forwarded only when UPSTREAM_CORE_URL is set.",
+      "Fast Core routes skip classification. Other writes are screened."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "shared-app",
+      "rule": "Both entry points call configure(env) and createApp. Policy defaults come from policies/default-policy.json.",
+      "severity": "must"
+    },
+    {
+      "id": "env-mode",
+      "rule": "CORE_SAFETY_MODE accepts enforce or shadow. CORE_SAFETY_FAIL_MODE accepts closed or open. CORE_SAFETY_BORDERLINE_ACTION accepts allow_and_log or review. Other values throw Invalid policy or Invalid borderline action.",
+      "severity": "must"
+    },
+    {
+      "id": "max-bytes",
+      "rule": "CORE_SAFETY_MAX_BYTES must be a positive safe integer when set. Otherwise the default body limit is 10 MiB.",
+      "severity": "must"
+    },
+    {
+      "id": "egress",
+      "rule": "CORE_SAFETY_EGRESS false disables screening of Core job GET replies. Blasto Core keeps job reply checks enabled.",
+      "severity": "must"
+    },
+    {
+      "id": "core-upstream",
+      "rule": "UPSTREAM_CORE_URL or CORE_SERVICE forwards non-moderation traffic. Without either, unknown routes return 503 No upstream configured.",
+      "severity": "must"
+    },
+    {
+      "id": "cli",
+      "rule": "The CLI serves by default. Other commands are sync, import-bundle and bundle-status. Bundle command failures exit nonzero.",
+      "severity": "must"
+    },
+    {
+      "id": "kill-switch",
+      "rule": "Blocked node heartbeat or completion reports may call killSwitch with the decision ID. Screen tools before invocation as well.",
+      "severity": "should"
+    }
+  ],
+  "provides": [
+    {
+      "id": "core-safety.health",
+      "api_version": "v1",
+      "capabilities": ["health.read"],
+      "envelope": {
+        "success_fields": ["ok"],
+        "error_fields": [],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "auth": "none",
+          "response_fields": {
+            "ok": { "type": "boolean" }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core-safety",
+      "interface": "core-safety.http",
+      "api_version": "v1",
+      "required_capabilities": ["health.read"],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/health",
+          "required_response_fields": ["ok"]
+        }
+      ],
+      "fallback_behavior": "Do not route public traffic until health succeeds."
+    }
+  ]
+}

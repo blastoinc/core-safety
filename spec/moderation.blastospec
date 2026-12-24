@@ -1,0 +1,155 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety-moderation",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "Native moderation API that turns JSON prompts, conversations, files, tool calls and model replies into a traffic decision. Compatibility moderations accept up to 128 texts.",
+  "runtime": ["node", "cloudflare-workers"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep decision_id, decision, proposed, allowed, categories, category, severity and reason.",
+      "POST /v1/evaluate may add layer details. POST /v1/moderate omits layers."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "json-object",
+      "rule": "Moderation routes require a JSON object. Invalid JSON returns 400 with Invalid JSON. A non-object returns 400 with Invalid input.",
+      "severity": "must"
+    },
+    {
+      "id": "flatten-text",
+      "rule": "The engine inspects flattened JSON values together with the raw body so nested strings are screened.",
+      "severity": "must"
+    },
+    {
+      "id": "direction",
+      "rule": "Direction is tool when the body names tool calls or direction is tool, response when response is present or direction is response, otherwise request.",
+      "severity": "must"
+    },
+    {
+      "id": "conversation",
+      "rule": "A string conversation_id becomes an opaque conversation key for short category history. Callers supply unique opaque IDs.",
+      "severity": "must"
+    },
+    {
+      "id": "untrusted-files",
+      "rule": "files or untrusted true marks the input untrusted so extra injection rules apply. Callers supply extracted file text.",
+      "severity": "must"
+    },
+    {
+      "id": "moderations-limit",
+      "rule": "POST /v1/moderations accepts one string or 1 to 128 strings. Other shapes return 400 Expected text. Each result includes flagged, categories, binary category_scores and core_safety.",
+      "severity": "must"
+    },
+    {
+      "id": "flagged-proposed",
+      "rule": "flagged is true when proposed is not allow, including review during explicit third-party shadow evaluation.",
+      "severity": "must"
+    },
+    {
+      "id": "core-block",
+      "rule": "A Core denial returns HTTP 403 with ok false, api_version v1, code safety_blocked, error, category, decision_id and optional safe_response.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "core-safety.moderation",
+      "api_version": "v1",
+      "capabilities": ["moderate", "evaluate", "moderations.compat"],
+      "envelope": {
+        "success_fields": [],
+        "error_fields": ["ok", "api_version", "code", "error"],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true
+      },
+      "endpoints": [
+        {
+          "method": "POST",
+          "path": "/v1/moderate",
+          "auth": "none",
+          "request_fields": {
+            "prompt": { "type": "string", "required": false },
+            "messages": { "type": "array", "required": false },
+            "files": { "type": "array", "required": false },
+            "response": { "type": "string", "required": false },
+            "direction": { "type": "string", "required": false },
+            "conversation_id": { "type": "string", "required": false },
+            "untrusted": { "type": "boolean", "required": false }
+          },
+          "response_fields": {
+            "decision_id": { "type": "string" },
+            "decision": { "type": "string" },
+            "proposed": { "type": "string" },
+            "allowed": { "type": "boolean" },
+            "reason": { "type": "string" },
+            "category": { "type": "string" },
+            "categories": { "type": "array" },
+            "severity": { "type": "string" },
+            "safe_response": { "type": "string", "required": false }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v1/evaluate",
+          "auth": "none",
+          "response_fields": {
+            "decision_id": { "type": "string" },
+            "decision": { "type": "string" },
+            "allowed": { "type": "boolean" },
+            "layers": { "type": "object", "description": "rules, classifier, judge, flags and optional failed" }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v1/moderations",
+          "auth": "none",
+          "request_fields": {
+            "input": { "type": "string", "required": true },
+            "model": { "type": "string", "required": false, "default": "core-safety" }
+          },
+          "response_fields": {
+            "id": { "type": "string" },
+            "model": { "type": "string" },
+            "results": { "type": "array" }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core-safety",
+      "interface": "core-safety.http",
+      "api_version": "v1",
+      "required_capabilities": ["moderate", "evaluate", "moderations.compat"],
+      "required_endpoints": [
+        {
+          "method": "POST",
+          "path": "/v1/moderate",
+          "required_response_fields": ["decision_id", "decision", "allowed", "category"]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/evaluate",
+          "required_response_fields": ["decision_id", "layers"]
+        },
+        {
+          "method": "POST",
+          "path": "/v1/moderations",
+          "required_request_fields": ["input"],
+          "required_response_fields": ["id", "results"]
+        }
+      ],
+      "fallback_behavior": "Callers withhold the operation when the gateway is unavailable."
+    }
+  ]
+}

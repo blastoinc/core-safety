@@ -1,0 +1,57 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety-judge",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "Optional runtime judge for uncertain review hits. Accepts workers-ai, openai, anthropic or custom providers. Validates a six-field vote and never overrides S1.",
+  "runtime": ["node", "cloudflare-workers"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Judges stay off unless JUDGE_PROVIDER is set.",
+      "Vote objects keep exactly decision, category, severity, reason, safe_completion and confidence."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "off-by-default",
+      "rule": "Judges are off by default. HTTP providers need JUDGE_URL. workers-ai needs the AI binding.",
+      "severity": "must"
+    },
+    {
+      "id": "max-two",
+      "rule": "createApp accepts at most two judges.",
+      "severity": "must"
+    },
+    {
+      "id": "vote-shape",
+      "rule": "A vote must use decision allow, review, block or safe_response, category S1 through S8, a known severity, string reason and safe_completion, and confidence from 0 to 1.",
+      "severity": "must"
+    },
+    {
+      "id": "no-s1-override",
+      "rule": "If any hit is S1, vote returns no judge hits. A judge cannot clear S1.",
+      "severity": "must"
+    },
+    {
+      "id": "timeout",
+      "rule": "Each judge is bounded by judgeTimeout, default 3000 ms. Malformed or late replies count as disagreement.",
+      "severity": "must"
+    },
+    {
+      "id": "unanimous-allow",
+      "rule": "If every judge returns allow and none names S1, the engine treats the result as S8.",
+      "severity": "must"
+    },
+    {
+      "id": "discard-freeform",
+      "rule": "Free-form judge output is discarded after validation. Only the structured vote is used.",
+      "severity": "must"
+    }
+  ],
+  "provides": [],
+  "consumes": []
+}

@@ -1,0 +1,104 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety-bundles",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "Install signed hash-index and rulepack bundles for offline Node use. Status reports counts and sources only. Serving needs no feed connection after a verified install.",
+  "runtime": ["node"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep GET /v1/bundles/status free of digests, match IDs, keys and feed URLs.",
+      "CLI commands stay sync, import-bundle and bundle-status besides serve."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "envelope",
+      "rule": "A bundle is exactly payload and signature. Verify unpadded base64url Ed25519 over UTF-8 JSON.stringify(payload) in received key order.",
+      "severity": "must"
+    },
+    {
+      "id": "payload",
+      "rule": "Payloads require kind, version, UTC issued_at and optional future expires_at. hash-index requires provider and entries. rulepack requires rules and helplines.",
+      "severity": "must"
+    },
+    {
+      "id": "https-sync",
+      "rule": "sync fetches HTTPS feeds only, rejects credentials in the URL, refuses redirects and leaves the previous snapshot intact on failure.",
+      "severity": "must"
+    },
+    {
+      "id": "airgap",
+      "rule": "import-bundle reads a local signed file for kind hash-index or rulepack. After install, serve from the verified store with no feed connection.",
+      "severity": "must"
+    },
+    {
+      "id": "startup",
+      "rule": "CORE_SAFETY_BUNDLE_DIR and CORE_SAFETY_BUNDLE_PUBLIC_KEY must be set together. A missing store, bad signature, invalid schema or expired bundle prevents startup.",
+      "severity": "must"
+    },
+    {
+      "id": "status-public",
+      "rule": "GET /v1/bundles/status returns loaded, version, last_verified_at, source, provider and hash_count or rule_count and helpline_count, plus offline_ready. Absent bundles report false, zero counts and null metadata.",
+      "severity": "must"
+    },
+    {
+      "id": "offline-ready",
+      "rule": "offline_ready means both bundles are loaded and unexpired. Model availability and perceptual extractor coverage are checked separately.",
+      "severity": "must"
+    },
+    {
+      "id": "no-lists-in-repo",
+      "rule": "Hash lists stay outside source control. Specs never include digests or match identifiers from real feeds.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "core-safety.bundles",
+      "api_version": "v1",
+      "capabilities": ["bundles.status"],
+      "envelope": {
+        "success_fields": ["hash_index", "rulepack", "offline_ready"],
+        "error_fields": [],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/v1/bundles/status",
+          "auth": "none",
+          "response_fields": {
+            "hash_index": { "type": "object" },
+            "rulepack": { "type": "object" },
+            "offline_ready": { "type": "boolean" }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core-safety",
+      "interface": "core-safety.http",
+      "api_version": "v1",
+      "required_capabilities": ["bundles.status"],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/v1/bundles/status",
+          "required_response_fields": ["hash_index", "rulepack", "offline_ready"]
+        }
+      ],
+      "fallback_behavior": "Operators use bundle-status on disk and restart after a successful install."
+    }
+  ]
+}

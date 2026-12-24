@@ -1,0 +1,57 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety-classifier",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "Map pluggable safety classifiers to local S1 through S8 categories. Cloudflare uses Llama Guard. Local default is Qwen3Guard. heuristic-local is for offline smoke tests only.",
+  "runtime": ["node", "cloudflare-workers"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep backend selectors and mapping tables additive.",
+      "Unknown backends or a missing Workers AI binding fail at configuration."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "selectors",
+      "rule": "Supported backends are heuristic-local, workers-ai-llama-guard-3-8b, qwen3guard-0.6b, qwen3guard-4b, qwen3guard-8b, wildguard, shieldgemma and llm-guard.",
+      "severity": "must"
+    },
+    {
+      "id": "defaults",
+      "rule": "With an AI binding the default backend is workers-ai-llama-guard-3-8b. Otherwise the default is qwen3guard-0.6b at the configured chat endpoint.",
+      "severity": "must"
+    },
+    {
+      "id": "mapping",
+      "rule": "Provider labels map through policies/mappings. Unknown unsafe labels fail classification. A minor indicator can elevate sexual content to S1.",
+      "severity": "must"
+    },
+    {
+      "id": "thresholds",
+      "rule": "Each mapping has request, response and tool thresholds. Scores below threshold and controversial Qwen labels can produce review. S1 is never review-only.",
+      "severity": "must"
+    },
+    {
+      "id": "ensemble",
+      "rule": "An ensemble needs at least two classifiers. Any S1 vote returns immediately. Incomplete votes fail unless S1 is already known. Disagreement on S5 through S7 marks review.",
+      "severity": "must"
+    },
+    {
+      "id": "timeout",
+      "rule": "Each classifier call is bounded by the engine timeout, default 10000 ms.",
+      "severity": "must"
+    },
+    {
+      "id": "no-weights",
+      "rule": "Adapters call configured endpoints or Workers AI. This repository ships no model weights.",
+      "severity": "must"
+    }
+  ],
+  "provides": [],
+  "consumes": []
+}

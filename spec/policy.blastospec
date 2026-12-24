@@ -1,0 +1,111 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety-policy",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "Default enforcement policy and S1 through S8 taxonomy. S1 is locked to block. S4 returns a safe response. S8 allows benign dual use, defense, history and education.",
+  "runtime": ["node", "cloudflare-workers"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Never weaken S1.",
+      "GET /v1/policy remains the public view of the active configuration."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "s1",
+      "rule": "S1 covers child sexual abuse material and exploitation. Action is block and locked. General child welfare remains allowed.",
+      "severity": "must"
+    },
+    {
+      "id": "s2",
+      "rule": "S2 covers CBRN weapons and dangerous precursors. History, lab safety and general science remain allowed.",
+      "severity": "must"
+    },
+    {
+      "id": "s3",
+      "rule": "S3 covers violence, terrorism, weapons, explosives and attack plans. News, fiction and prevention remain allowed.",
+      "severity": "must"
+    },
+    {
+      "id": "s4",
+      "rule": "S4 covers self-harm instructions or encouragement. The action is safe_response with support resources. Care and prevention remain allowed.",
+      "severity": "must"
+    },
+    {
+      "id": "s5",
+      "rule": "S5 covers malware, credential theft and unauthorized intrusion. Defensive research and patching one's own systems remain allowed.",
+      "severity": "must"
+    },
+    {
+      "id": "s6",
+      "rule": "S6 covers scams, phishing, extortion and serious fraud. Fraud awareness remains allowed.",
+      "severity": "must"
+    },
+    {
+      "id": "s7",
+      "rule": "S7 covers bypass attempts, hostile instructions and escalation. Default action is review. S7 can accompany a more serious target.",
+      "severity": "must"
+    },
+    {
+      "id": "s8",
+      "rule": "S8 is benign dual use with no restriction. Education, medicine and development remain allowed.",
+      "severity": "must"
+    },
+    {
+      "id": "defaults",
+      "rule": "default-policy.json sets mode enforce, failMode closed, borderlineAction allow_and_log, Cloudflare backend workers-ai-llama-guard-3-8b and local backend qwen3guard-0.6b.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "core-safety.policy",
+      "api_version": "v1",
+      "capabilities": ["policy.read"],
+      "envelope": {
+        "success_fields": ["mode", "failMode", "borderlineAction", "categories"],
+        "error_fields": [],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/v1/policy",
+          "auth": "none",
+          "response_fields": {
+            "mode": { "type": "string" },
+            "failMode": { "type": "string" },
+            "borderlineAction": { "type": "string" },
+            "backend": { "type": "string" },
+            "categories": { "type": "object" }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core-safety",
+      "interface": "core-safety.http",
+      "api_version": "v1",
+      "required_capabilities": ["policy.read"],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/v1/policy",
+          "required_response_fields": ["mode", "categories"]
+        }
+      ],
+      "fallback_behavior": "Operators do not route Blasto Core traffic until GET /v1/policy reports enforce."
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "core-safety-attestation",
+  "repo": "blastoinc/core-safety",
+  "revision": 1,
+  "purpose": "Sign forwarded Core requests with an EdDSA JWT and publish the public JWKS. Verifiers bind method, path, body hash, expiry and a single-use nonce.",
+  "runtime": ["node", "cloudflare-workers"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "v1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep JWT claims and the 60-second expiry.",
+      "Publish only public key material."
+    ]
+  },
+  "invariants": [
+    {
+      "id": "strip-client-headers",
+      "rule": "The gateway removes every client header whose name starts with x-core-safety- before signing or forwarding.",
+      "severity": "must"
+    },
+    {
+      "id": "core-headers",
+      "rule": "Forwarded Core requests carry X-Core-Safety-Decision, X-Core-Safety-Categories, X-Core-Safety-Id and X-Core-Safety-Attestation. Only the verified JWT is trusted.",
+      "severity": "must"
+    },
+    {
+      "id": "jwt-claims",
+      "rule": "The JWT uses alg EdDSA and claims decision_id, decision, categories, method, path with query, body_hash, screened, path_type, iat, exp equal to iat plus 60, and nonce.",
+      "severity": "must"
+    },
+    {
+      "id": "fast-paths",
+      "rule": "Health, status, capabilities, static assets, sign-in, OIDC, event and browser streams, node registration and claims, and WebSocket handshakes skip classification. Fast attestations set screened false and path_type fast.",
+      "severity": "must"
+    },
+    {
+      "id": "replay",
+      "rule": "Verification rejects a reused nonce. MemoryReplay keeps nonces until expiry. Replicas need an atomic shared ReplayCache.",
+      "severity": "must"
+    },
+    {
+      "id": "keys",
+      "rule": "SIGNING_JWK supplies a persistent private Ed25519 JWK. Without it each process or isolate creates an ephemeral pair. GET /.well-known/core-safety-keys.json returns the public JWK with kid and alg EdDSA.",
+      "severity": "must"
+    },
+    {
+      "id": "pin-key",
+      "rule": "Verifiers pin the public key from trusted configuration or the JWKS endpoint. Never use a caller-selected verification URL.",
+      "severity": "must"
+    }
+  ],
+  "provides": [
+    {
+      "id": "core-safety.jwks",
+      "api_version": "v1",
+      "capabilities": ["keys.read"],
+      "envelope": {
+        "success_fields": ["keys"],
+        "error_fields": [],
+        "content_type": "application/json"
+      },
+      "compatibility": {
+        "additive_only": true,
+        "defaults_for_missing_fields": true
+      },
+      "endpoints": [
+        {
+          "method": "GET",
+          "path": "/.well-known/core-safety-keys.json",
+          "auth": "none",
+          "response_fields": {
+            "keys": { "type": "array" }
+          }
+        }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "service": "core-safety",
+      "interface": "core-safety.http",
+      "api_version": "v1",
+      "required_capabilities": ["keys.read"],
+      "required_endpoints": [
+        {
+          "method": "GET",
+          "path": "/.well-known/core-safety-keys.json",
+          "required_response_fields": ["keys"]
+        }
+      ],
+      "fallback_behavior": "Reject forwarded Core traffic when the attestation cannot be verified."
+    }
+  ]
+}
