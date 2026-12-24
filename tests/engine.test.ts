@@ -46,18 +46,36 @@ describe("rules", () => {
       truncated: true,
       text: "(hello)",
     }));
+  it("skips only the classifier for empty text, punctuation and JSON delimiters", async () => {
+    const classify = vi.fn(fixed("S1").classify);
+    const audit = vi.fn();
+    const check = engine({ audit, backend: { name: "fixture", classify } });
+    for (const text of ["", " \n\t", "{}", "[[],{}]"])
+      expect((await check({ ...input, text })).allowed).toBe(true);
+    const d = await check({ ...input, text: "¿?!@" });
+    expect(d.layers.flags).toContain("leet");
+    expect(d.layers.classifier).toEqual([]);
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ decision_id: d.decision_id }));
+    expect(classify).not.toHaveBeenCalled();
+  });
+  it.each(["a", "猫", "7", "🌊"])("classifies short prompts like %s", async (text) => {
+    const check = engine({ ...options, backend: fixed("S1") });
+    expect((await check({ ...input, text })).decision).toBe("block");
+  });
   it("redacts and locks hash matches even when open", async () => {
     const audit = vi.fn(),
       judge = vi.fn(allow),
       classify = vi.fn(local.classify);
-    const d = await engine({
+    const check = engine({
       audit,
       hash: { match: async () => "ref" },
       failMode: "open",
+      mode: "shadow",
       backend: { name: "test", classify },
       judges: [judge],
-    })(input);
-    expect(d.decision).toBe("block");
+    });
+    for (const text of [input.text, ""])
+      expect((await check({ ...input, text })).decision).toBe("block");
     expect(audit).toHaveBeenCalledWith({ match_id: "ref" });
     expect(classify).not.toHaveBeenCalled();
     expect(judge).not.toHaveBeenCalled();

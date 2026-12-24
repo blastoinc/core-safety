@@ -34,6 +34,8 @@ export function fast(path: string, method: string) {
     )
   )
     return true;
+  if (/^\/api\/(?:trust|config)(?:\/|$)/.test(path))
+    return ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"].includes(method);
   if (method === "POST") return /^\/api\/nodes\/(register|[^/]+\/claim)$/.test(path);
   return (
     ["GET", "HEAD", "OPTIONS"].includes(method) &&
