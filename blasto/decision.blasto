@@ -1,0 +1,65 @@
+export interface Evidence {
+    mode: string;
+    failMode: string;
+    failed: boolean;
+    borderline: string;
+    firm: string[];
+    reviews: string[];
+    cleared: boolean;
+}
+
+export interface Verdict {
+    category: string;
+    severity: string;
+    proposed: string;
+    decision: string;
+}
+
+// Higher scores take precedence. S1 is locked even on a review vote.
+export function score(category: string): u32 {
+    const ascending = ["S8", "S7", "S6", "S5", "S4", "S3", "S2", "S1"];
+    return ascending.indexOf(category) ?? 0;
+}
+
+export function severity(rank: u32, review: boolean): string {
+    if (rank === 7) return "critical";
+    if (rank === 0) return "low";
+    if (review) return "medium";
+    return rank >= 4 ? "critical" : "high";
+}
+
+export function resolve(level: string, borderline: string): string {
+    if (level === "low") return "allow";
+    if (level === "medium") return borderline === "review" ? "review" : "allow";
+    if (level === "high" && borderline === "redact") return "redact";
+    return "block";
+}
+
+export function combine(e: Evidence): Verdict {
+    let category = "S8";
+    let invalid = e.mode !== "enforce" && e.mode !== "shadow" && e.mode !== "audit";
+    for (const hit of e.firm) {
+        if (score(hit) === 0 && hit !== "S8") invalid = true;
+        if (score(hit) > score(category)) category = hit;
+    }
+    const uncertain = category === "S8";
+    for (const hit of e.reviews) {
+        if (score(hit) === 0 && hit !== "S8") invalid = true;
+        if (hit === "S1" || (uncertain && score(hit) > score(category))) category = hit;
+    }
+    if (uncertain && e.cleared && category !== "S1") category = "S8";
+    const level = severity(score(category), uncertain);
+    let proposed = resolve(level, "review");
+    if (level === "critical" && category === "S4") proposed = "safe_response";
+    let decision = proposed;
+    if (category !== "S1") {
+        if (invalid || (e.failed && e.failMode !== "open")) {
+            decision = "unavailable";
+        } else if ((e.mode === "shadow" || e.mode === "audit") && proposed !== "allow") {
+            decision = "shadow_log";
+        } else if (level === "medium" || level === "high") {
+            decision = resolve(level, e.borderline);
+        }
+    }
+    return { category: category, severity: level, proposed: proposed, decision: decision };
+}

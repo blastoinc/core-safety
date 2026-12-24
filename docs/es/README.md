@@ -9,3 +9,9 @@ Use Node 20.19 o posterior. Ejecute `npm ci` y `npm run build`. Para una prueba 
 Consulte la [API](api.md), las [categorías](taxonomy.md) y la [integración con Core](front-door-core.md). Para instalar el servicio, elija [Cloudflare](deployment-cloudflare.md) o [Docker](deployment-docker.md). Revise qué datos recibirá el proveedor antes de enviar información real.
 
 Consulte la [instalación local sin conexión](deployment-local.md) y la [gestión de S1](csam-handling.md).
+
+## Ejecute el Worker de Blasto
+
+El repositorio incluye el módulo compilado `generated/blasto/program.wasm`. Después de instalar las dependencias, ejecute `npm test`. Para probar el Worker localmente, ejecute `npx wrangler dev --local --var CORE_SAFETY_LAYER2_BACKEND:heuristic-local`. En otra terminal, ejecute `curl localhost:8787/health`.
+
+Si modifica los archivos de `blasto/`, instale el compilador de Blasto y Rust. Indique la ruta del compilador con `BLASTO_BIN` si es necesario. Ejecute `rustup target add wasm32-wasip1`, `npm run test:blasto`, `npm run build:blasto` y `npm test`. Incluya el módulo actualizado en el mismo cambio.

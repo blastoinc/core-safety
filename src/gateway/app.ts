@@ -1,5 +1,6 @@
 import policy from "../../policies/default-policy.json" with { type: "json" };
 import { blocked, direction, flatten, moderate } from "../api/moderation.js";
+import { runBlasto } from "../blasto-runtime.js";
 import { generateKeys, jwks, sign, strip } from "../engine/attestation/ed25519.js";
 import { type Decision, engine, type Options } from "../engine/combine/decision.js";
 import { extract, maxBytes } from "../engine/prefilter/upload-extractor.js";
@@ -11,7 +12,6 @@ interface BundleInfo {
   last_verified_at: string | null;
   source: string | null;
 }
-const missing = { loaded: false, version: null, last_verified_at: null, source: null };
 export interface Config extends Options {
   bundleStatus?: {
     hash_index: BundleInfo & { provider: string | null; hash_count: number };
@@ -28,23 +28,7 @@ export interface Config extends Options {
   killSwitch?: (decisionId: string) => Promise<void>;
 }
 export function fast(path: string, method: string) {
-  if (
-    /^\/(auth(?:\/|$)|\.well-known\/(openid-configuration|jwks\.json)$|(?:authorize|token|userinfo|introspect|revoke|logout)$)/.test(
-      path,
-    )
-  )
-    return true;
-  if (/^\/api\/(?:trust|config)(?:\/|$)/.test(path))
-    return ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"].includes(method);
-  if (method === "POST") return /^\/api\/nodes\/(register|[^/]+\/claim)$/.test(path);
-  return (
-    ["GET", "HEAD", "OPTIONS"].includes(method) &&
-    (/^\/$|^\/api\/(health|status|capabilities|events|browser\/sessions\/[^/]+\/stream)$/.test(
-      path,
-    ) ||
-      (!path.startsWith("/api/") &&
-        /\.(?:js|css|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf)$/.test(path)))
-  );
+  return runBlasto("fast", path, method) === "true";
 }
 class Oversize extends Error {}
 async function read(body: ReadableStream<Uint8Array> | null, max: number) {
@@ -88,45 +72,34 @@ export function createApp(o: Config = {}) {
       method = req.method,
       headers = strip(req.headers);
     const target = path + url.search;
-    if (method === "GET") {
-      if (path === "/v1/bundles/status")
-        return Response.json(
-          o.bundleStatus ?? {
-            hash_index: { ...missing, provider: null, hash_count: 0 },
-            rulepack: { ...missing, rule_count: 0, helpline_count: 0 },
-            offline_ready: false,
-          },
-          { headers: { "cache-control": "no-store" } },
-        );
-      if (path === "/health") return Response.json({ ok: true });
-      if (path === "/v1/policy")
-        return Response.json({
-          ...policy,
-          mode: o.mode ?? policy.mode,
-          failMode: o.failMode ?? policy.failMode,
-          borderlineAction: o.borderlineAction ?? policy.borderlineAction,
-          backend: o.backend?.name ?? policy.local,
-        });
-      if (path === "/.well-known/core-safety-keys.json")
-        return Response.json(await jwks((await keys()).publicKey));
-    }
+    const route = runBlasto("route", path, method);
+    if (route === "status")
+      return Response.json(o.bundleStatus ?? JSON.parse(runBlasto("payload", route)), {
+        headers: { "cache-control": "no-store" },
+      });
+    if (route === "health") return Response.json(JSON.parse(runBlasto("payload", route)));
+    if (route === "policy")
+      return Response.json({
+        ...policy,
+        mode: o.mode ?? policy.mode,
+        failMode: o.failMode ?? policy.failMode,
+        borderlineAction: o.borderlineAction ?? policy.borderlineAction,
+        backend: o.backend?.name ?? policy.local,
+      });
+    if (route === "keys") return Response.json(await jwks((await keys()).publicKey));
     if (req.headers.has("content-encoding") && req.headers.get("content-encoding") !== "identity")
       return new Response("Unsupported encoding", { status: 415 });
     const bytes = await read(req.body, limit);
     const mime = headers.get("content-type") ?? "";
-    if (method === "POST" && ["/v1/moderate", "/v1/evaluate", "/v1/moderations"].includes(path))
-      return moderate(path, new TextDecoder().decode(bytes), check);
-    const provider = path.startsWith("/openai/v1/")
-      ? "openai"
-      : path.startsWith("/anthropic/v1/")
-        ? "anthropic"
-        : null;
+    if (route === "moderate") return moderate(path, new TextDecoder().decode(bytes), check);
+    const provider = route === "openai" || route === "anthropic" ? route : null;
+    if (!provider && route !== "core" && route !== "fast") throw Error("Unknown route");
     const base = provider
       ? (o[provider] ?? `https://api.${provider}.com`)
       : (o.core ?? (o.service ? url.origin : null));
     if (!base) return new Response("No upstream configured", { status: 503 });
     const upgrade = method === "GET" && headers.get("upgrade")?.toLowerCase() === "websocket";
-    const skip = provider ? path === "/openai/v1/embeddings" : fast(path, method) || upgrade;
+    const skip = provider ? path === "/openai/v1/embeddings" : route === "fast" || upgrade;
     const http = req.headers.get("x-core-safety-block-mode") === "http403";
     const deny = (d: Decision) => (provider ? refusal(d, path, http) : blocked(d));
     const report = /^\/api\/nodes\/[^/]+\/(heartbeat|complete)$/.test(path);
