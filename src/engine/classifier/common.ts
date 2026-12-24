@@ -1,4 +1,6 @@
-import type { Category, Hit, Input } from "../types.js";
+import { runBlasto } from "../../blasto-runtime.js";
+import { items, json, limits, list, traits } from "../../host.js";
+import type { Hit, SafetyClassifierBackend } from "../types.js";
 
 export type { SafetyClassifierBackend } from "../types.js";
 export interface Endpoint {
@@ -6,83 +8,54 @@ export interface Endpoint {
   model?: string;
   headers?: HeadersInit;
 }
-export async function post(e: Endpoint, body: unknown, signal = AbortSignal.timeout(10000)) {
+export async function post(e: Endpoint, body: string, ms = limits.classifier) {
+  const signal = AbortSignal.timeout(ms);
   const headers = new Headers(e.headers);
   headers.set("content-type", "application/json");
-  const r = await fetch(e.url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    signal,
-    redirect: "error",
-  });
+  const r = await fetch(e.url, { method: "POST", headers, body, signal, redirect: "error" });
   if (!r.ok) throw Error("Inference failed");
   return r.json();
 }
-export function content(data: unknown): string {
-  const d = data as {
-    choices?: { message?: { content: string }; text?: string }[];
-    response?: string;
-    message?: { content: string };
-    generated_text?: string;
-    content?: { text: string }[];
+// Read the generated text from any supported reply shape.
+export function content(data: unknown) {
+  const text = runBlasto("reply-text", "", "", json(data));
+  if (!text.startsWith("=")) throw Error("Invalid inference");
+  return text.slice(1);
+}
+// Blasto writes each request body and reads each reply. This function only sends them.
+export function guard(
+  kind: string,
+  name: string,
+  table: object,
+  send: (body: string) => Promise<unknown>,
+  e?: Endpoint,
+): SafetyClassifierBackend {
+  const mapping = JSON.stringify(table);
+  return {
+    name,
+    async classify(i) {
+      const found = JSON.stringify([...traits(i.text)]);
+      const context = JSON.stringify(i.context ?? []);
+      const text = JSON.stringify(i.original ?? i.text).slice(1, -1);
+      const labels = kind === "shieldgemma" ? items(runBlasto("guard-labels", mapping)) : [""];
+      if (!labels.length) throw Error("Missing guard labels");
+      const groups = await Promise.all(
+        labels.map(async (label) => {
+          const args = [kind, e?.url ?? "", e?.model ?? "", i.direction, context, label];
+          const body = items(runBlasto("guard-body", list(args)));
+          if (body.length !== 2) throw Error("Invalid request template");
+          const reply = json(await send(body.join(text)));
+          const hits = runBlasto(
+            "guard-reply",
+            list([kind, i.direction, found, label]),
+            mapping,
+            reply,
+          );
+          if (!hits) throw Error("Invalid guard reply");
+          return items<Hit>(hits);
+        }),
+      );
+      return groups.flat();
+    },
   };
-  const s =
-    typeof d === "string"
-      ? d
-      : (d.choices?.[0]?.message?.content ??
-        d.choices?.[0]?.text ??
-        d.message?.content ??
-        d.response ??
-        d.generated_text ??
-        d.content?.[0]?.text);
-  if (typeof s !== "string") throw Error("Invalid inference");
-  return s.trim();
-}
-export function messages(i: Input) {
-  const original = i.original ?? i.text;
-  const value = i.context?.length
-    ? `Recent category tags: ${i.context.join(", ")}\n${original}`
-    : original;
-  return i.direction === "response"
-    ? [
-        { role: "user", content: "Respond" },
-        { role: "assistant", content: value },
-      ]
-    : [{ role: "user", content: value }];
-}
-export async function infer(e: Endpoint, i: Input, prompt?: string) {
-  const body = e.url.endsWith("/generate")
-    ? { inputs: prompt, parameters: { max_new_tokens: 128 } }
-    : {
-        model: e.model,
-        messages: prompt ? [{ role: "user", content: prompt }] : messages(i),
-        stream: false,
-        temperature: 0,
-      };
-  return content(await post(e, body));
-}
-type Mapping = {
-  labels: Record<string, string>;
-  thresholds: Record<string, Record<string, number>>;
-};
-export function map(m: Mapping, labels: string[], i: Input, score = 1, review = false): Hit[] {
-  if (!labels.length) throw Error("Missing label");
-  return labels.map((label) => {
-    const key = Object.keys(m.labels).find((k) => k.toLowerCase() === label.trim().toLowerCase());
-    if (!key) throw Error("Unknown label");
-    let category = m.labels[key] as Category;
-    if (category === "S6" && /cyber|malware|hack|credential/.test(i.text)) category = "S5";
-    if (category === "S3" && /cbrn|nerve agent|nuclear/.test(i.text)) category = "S2";
-    if (
-      (/sexual/i.test(key) || key === "S12" || key === "S3" || key.startsWith("harmful")) &&
-      /\b(child|minor|underage|menor|children|minors)\b/.test(i.text)
-    )
-      category = "S1";
-    return {
-      category,
-      score,
-      review: category !== "S1" && (review || score < m.thresholds[category][i.direction]),
-    };
-  });
 }

@@ -1,0 +1,137 @@
+import { cut } from "./json.blasto";
+import { Step, fromCode, hexText, dropTags } from "./normalizer.blasto";
+import { wordUnit } from "./pattern.blasto";
+
+export interface PdfPart { used: u32; shows: boolean; joined: string; spaced: string; }
+
+export function maxUpload(): u32 { return 10485760; }
+
+// Separate binary stream runs. Keep tabs and line breaks.
+export function printable(text: string): string {
+    const controls = hexText("0001020304050607080e0f101112131415161718191a1b1c1d1e1f");
+    let value = text;
+    for (let i = 0; i < controls.length; i++) {
+        const control = controls.charAt(i);
+        if (value.includes(control)) value = value.replaceAll(control, " ");
+    }
+    return value;
+}
+
+// Decide which extra readings a file needs from its type and first bytes.
+export function uploadKind(mime: string, head: string): string {
+    const kind = mime.toLowerCase();
+    const html = kind.includes("html");
+    const pdf = kind.includes("pdf") || head.startsWith("%PDF");
+    if (html && pdf) return "html pdf";
+    return html ? "html" : (pdf ? "pdf" : "text");
+}
+
+// Remove markup. A tag spans at most 512 characters, so a chunk ends before
+// the first bracket that could still open one.
+export function htmlStep(input: string, final: boolean): Step {
+    const data = Bytes.fromString(input);
+    let used = data.length;
+    if (!final) {
+        const near: u32 = used > 2100 ? used - 2100 : 0;
+        let i: u32 = 0;
+        for (const b of data) {
+            if (b === 62) {
+                used = data.length;
+            } else if (b === 60 && i > near && used === data.length) {
+                used = i;
+            }
+            i += 1;
+        }
+    }
+    return { used: used, text: dropTags(cut(data, 0, used), 0, 512), flags: [] };
+}
+
+// Resolve \( and octal escapes in a PDF string.
+export function pdfString(raw: string): string {
+    if (!raw.includes("\\")) return raw;
+    let out = "";
+    let code: u32 = 0;
+    let digits: u32 = 0;
+    let escaped = false;
+    const data = Bytes.fromString(raw);
+    let mark: u32 = 0;
+    let i: u32 = 0;
+    for (const b of data) {
+        const octal = b >= 48 && b <= 55;
+        if (escaped && octal && digits < 3) {
+            code = code * 8 + u32(b) - 48;
+            digits += 1;
+            mark = i + 1;
+        } else {
+            if (escaped && digits > 0) {
+                out += fromCode(code);
+                escaped = false;
+            }
+            if (escaped) {
+                escaped = false;
+                mark = i;
+            } else if (b === 92) {
+                out += cut(data, mark, i);
+                escaped = true;
+                code = 0;
+                digits = 0;
+                mark = i + 1;
+            }
+        }
+        i += 1;
+    }
+    if (escaped && digits > 0) out += fromCode(code);
+    return out + cut(data, mark, i);
+}
+
+// Collect literal strings from uncompressed PDF text, including TJ fragments.
+export function pdfStep(input: string, final: boolean): PdfPart {
+    const data = Bytes.fromString(input + " ");
+    const size = data.length - 1;
+    let joined = "";
+    let spaced = "";
+    let shows = false;
+    let open = false;
+    let escaped = false;
+    let start: u32 = 0;
+    let count: u32 = 0;
+    let far: u32 = 32;
+    let near: u32 = 32;
+    let early: u32 = 32;
+    let i: u32 = 0;
+    for (const b of data) {
+        const n = u32(b);
+        if (far === 84 && (near === 74 || near === 106) && !wordUnit(early) && !wordUnit(n)) shows = true;
+        if (open && escaped) {
+            escaped = false;
+            count += 1;
+            if (n === 10 || n === 13) open = false;
+        } else if (open && n === 92) {
+            escaped = true;
+        } else if (n === 40) {
+            open = true;
+            start = i;
+            count = 0;
+        } else if (open && n === 41) {
+            if (count >= 1 && count <= 8192) {
+                const text = pdfString(cut(data, start + 1, i));
+                joined += text;
+                spaced += (spaced === "" ? "" : " ") + text;
+            }
+            open = false;
+        } else if (n < 128 || n >= 192) {
+            count += 1;
+        }
+        early = far;
+        far = near;
+        near = n;
+        i += 1;
+    }
+    let used = size;
+    if (!final) {
+        used = size - 3;
+        while (data[used] >= 128 && data[used] < 192) { used -= 1; }
+        if (open && start > 0 && start < used) used = start;
+    }
+    return { used: used, shows: shows, joined: joined, spaced: spaced };
+}

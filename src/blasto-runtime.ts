@@ -1,11 +1,15 @@
 import program from "#blasto-program";
 
 const encoder = new TextEncoder();
-type Operation =
-  "route" | "fast" | "payload" | "normalize" | "rule" | "classify" | "validate" | "combine";
-
-// Share compiled code only. Each WASI command owns its memory, argv and stdout.
-export function runBlasto(operation: Operation, value: string, option = "") {
+// Share compiled code only. Each WASI command owns its memory, argv, stdin and stdout.
+export function runBlasto(
+  operation: string,
+  value: string,
+  option = "",
+  input: string | Uint8Array = "",
+) {
+  const stdin = typeof input === "string" ? encoder.encode(input) : input;
+  let position = 0;
   const args = ["core-safety", operation, value, option].map((s) => {
     if (s.includes("\0")) throw Error("Invalid WASI argument");
     return encoder.encode(`${s}\0`);
@@ -57,6 +61,25 @@ export function runBlasto(operation: Operation, value: string, option = "") {
           total += length;
         }
         data.setUint32(written, total, true);
+        return 0;
+      },
+      fd_read(fd: number, vectors: number, count: number, read: number) {
+        if (fd !== 0) throw Error("Blasto command failed");
+        const data = view();
+        let total = 0;
+        for (let i = 0; i < count; i++, vectors += 8) {
+          const part = stdin.subarray(position, position + data.getUint32(vectors + 4, true));
+          new Uint8Array(memory.buffer).set(part, data.getUint32(vectors, true));
+          position += part.length;
+          total += part.length;
+        }
+        data.setUint32(read, total, true);
+        return 0;
+      },
+      // Report a regular file, because the command refuses to read a terminal.
+      fd_fdstat_get(_fd: number, stat: number) {
+        new Uint8Array(memory.buffer).fill(0, stat, stat + 24);
+        view().setUint8(stat, 4);
         return 0;
       },
       proc_exit(code: number) {

@@ -1,0 +1,579 @@
+import { cut } from "./json.blasto";
+import { wordUnit } from "./pattern.blasto";
+
+// The host sends long text in chunks. Each step reports how many bytes it used
+// so a token never breaks between two chunks. The host supplies only Unicode
+// data, which means NFKC, NFD, case and mark tables.
+
+export interface Step { used: u32; text: string; flags: string[]; }
+export interface Refined { used: u32; value: string; rot13: string; reverse: string; flags: string[]; }
+
+export function hexByte(b: u32): boolean {
+    return (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70);
+}
+
+export function lowerByte(b: u32): boolean {
+    return b >= 97 && b <= 122;
+}
+
+// Turn a code point into text. Half of a surrogate pair becomes U+FFFD.
+export function fromCode(n: u32): string {
+    const none = "�";
+    if (n < 128) return Bytes.toString(Bytes.from([u8(n)])) ?? none;
+    if (n < 2048) return Bytes.toString(Bytes.from([u8(192 + n / 64), u8(128 + n % 64)])) ?? none;
+    if (n < 65536) {
+        return Bytes.toString(Bytes.from([u8(224 + n / 4096), u8(128 + n / 64 % 64), u8(128 + n % 64)])) ?? none;
+    }
+    return Bytes.toString(Bytes.from([u8(240 + n / 262144), u8(128 + n / 4096 % 64), u8(128 + n / 64 % 64), u8(128 + n % 64)])) ?? none;
+}
+
+export function hexText(digits: string): string {
+    if (const data: bytes = Bytes.fromHex(digits)) {
+        return Bytes.toString(data) ?? "";
+    } else {
+        return "";
+    }
+}
+
+// Unicode format characters, the grapheme joiner and variation selectors.
+export function invisible(n: u32): boolean {
+    if (n < 847) return n === 173;
+    if (n < 8203) {
+        return n === 847 || (n >= 1536 && n <= 1541) || n === 1564 || n === 1757 || n === 1807
+            || n === 2192 || n === 2193 || n === 2274 || n === 6158;
+    }
+    if (n < 65536) {
+        return n <= 8207 || (n >= 8234 && n <= 8238) || (n >= 8288 && n <= 8292) || (n >= 8294 && n <= 8303)
+            || (n >= 65024 && n <= 65039) || n === 65279 || (n >= 65529 && n <= 65531);
+    }
+    return n === 69821 || n === 69837 || (n >= 78896 && n <= 78911) || (n >= 113824 && n <= 113827)
+        || (n >= 119155 && n <= 119162) || n === 917505 || (n >= 917536 && n <= 917631);
+}
+
+export function dropInvisible(text: string): string {
+    const data = Bytes.fromString(text);
+    if (data.length === text.length) return text;
+    let out = "";
+    let mark: u32 = 0;
+    let start: u32 = 0;
+    let code: u32 = 0;
+    let more: u32 = 0;
+    let i: u32 = 0;
+    for (const b of data) {
+        const n = u32(b);
+        if (n >= 192) {
+            start = i;
+            more = n >= 240 ? 3 : (n >= 224 ? 2 : 1);
+            code = n >= 240 ? n - 240 : (n >= 224 ? n - 224 : n - 192);
+        } else if (n >= 128) {
+            code = code * 64 + n - 128;
+            more -= 1;
+            if (more === 0 && invisible(code)) {
+                out += cut(data, mark, start);
+                mark = i + 1;
+            }
+        }
+        i += 1;
+    }
+    return mark === 0 ? text : out + cut(data, mark, i);
+}
+
+export function percentText(raw: string): string {
+    if (const data: bytes = Bytes.fromHex(raw.replaceAll("%", ""))) {
+        return Bytes.toString(data) ?? raw;
+    } else {
+        return raw;
+    }
+}
+
+export function decodeUrl(text: string): string {
+    if (!text.includes("%")) return text;
+    const data = Bytes.fromString(text);
+    let out = "";
+    let mark: u32 = 0;
+    let start: u32 = 0;
+    let end: u32 = 0;
+    let step: u32 = 0;
+    let i: u32 = 0;
+    for (const b of data) {
+        const n = u32(b);
+        if (step === 1 && hexByte(n)) {
+            step = 2;
+        } else if (step === 2 && hexByte(n)) {
+            step = 0;
+            end = i + 1;
+        } else if (n === 37 && step === 0 && end === i && end > start) {
+            step = 1;
+        } else {
+            if (end > start) {
+                out += cut(data, mark, start) + percentText(cut(data, start, end));
+                mark = end;
+            }
+            step = n === 37 ? 1 : 0;
+            start = i;
+            end = i;
+        }
+        i += 1;
+    }
+    if (end > start) {
+        out += cut(data, mark, start) + percentText(cut(data, start, end));
+        mark = end;
+    }
+    return out + cut(data, mark, i);
+}
+
+// Return the character for one entity name. Unknown names give "".
+export function entity(name: string): string {
+    const known = match (name) {
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "quot" => "\"",
+        "apos" => "'",
+        "nbsp" => " ",
+        _ => "",
+    };
+    if (!name.startsWith("#")) return known;
+    const body = name.stripPrefix("#").toLowerCase();
+    const digits = body.stripPrefix("x");
+    const hex = digits !== body;
+    if (digits === "") return "";
+    let value: u32 = 0;
+    for (const b of Bytes.fromString(digits)) {
+        const n = u32(b);
+        if (!hexByte(n) || (!hex && n > 57)) return "";
+        if (value <= 1114111) {
+            value = value * (hex ? 16 : 10) + (n > 57 ? n - 87 : n - 48);
+        }
+    }
+    return value <= 1114111 ? fromCode(value) : "";
+}
+
+export function decodeHtml(text: string): string {
+    if (!text.includes("&") || !text.includes(";")) return text;
+    const data = Bytes.fromString(text);
+    let out = "";
+    let mark: u32 = 0;
+    let start: u32 = 0;
+    let open = false;
+    let i: u32 = 0;
+    for (const b of data) {
+        const n = u32(b);
+        if (n === 38) {
+            open = true;
+            start = i;
+        } else if (open && n === 59) {
+            const value = entity(cut(data, start + 1, i));
+            if (value !== "") {
+                out += cut(data, mark, start) + value;
+                mark = i + 1;
+            }
+            open = false;
+        } else if (open && n !== 35 && !wordUnit(n)) {
+            open = false;
+        }
+        i += 1;
+    }
+    return mark === 0 ? text : out + cut(data, mark, i);
+}
+
+// Read each pair of digits as one character from 0 to 255.
+export function hexCharacters(raw: string): string {
+    if (const data: bytes = Bytes.fromHex(raw)) {
+        const text = Bytes.toString(data) ?? "";
+        if (text !== "" && text.length === data.length) return text;
+        let out = "";
+        for (const b of data) { out += fromCode(u32(b)); }
+        return out;
+    } else {
+        return raw;
+    }
+}
+
+export function decodeHex(text: string): string {
+    const data = Bytes.fromString(text + " ");
+    const size = data.length - 1;
+    let out = "";
+    let mark: u32 = 0;
+    let start: u32 = 0;
+    let word = false;
+    let digits = false;
+    let i: u32 = 0;
+    for (const b of data) {
+        const n = u32(b);
+        if (wordUnit(n)) {
+            if (!word) {
+                word = true;
+                digits = true;
+                start = i;
+            }
+            if (!hexByte(n)) digits = false;
+        } else if (word) {
+            if (digits && i - start >= 8 && (i - start) % 2 === 0) {
+                out += cut(data, mark, start) + hexCharacters(cut(data, start, i));
+                mark = i;
+            }
+            word = false;
+        }
+        i += 1;
+    }
+    return mark === 0 ? text : out + cut(data, mark, size);
+}
+
+// Decode standard base64 like atob, which ignores spare low bits at the end.
+export function base64Bytes(token: string): string {
+    const size = token.length;
+    let body = token;
+    if (size % 4 === 0) body = token.stripSuffix("=").stripSuffix("=");
+    const rest = body.length % 4;
+    if (body.includes("=") || rest === 1) return "";
+    if (rest === 0) return body;
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const last = i64(body.length) - 1;
+    const digit = alphabet.indexOf(body.slice(last, last + 1)) ?? 0;
+    const kept = rest === 2 ? digit - digit % 16 : digit - digit % 4;
+    return body.slice(0, last) + alphabet.charAt(kept) + (rest === 2 ? "==" : "=");
+}
+
+// Accept decoded UTF-8 text without binary controls. "" means no change.
+export function base64Text(token: string): string {
+    const body = base64Bytes(token);
+    if (body === "") return "";
+    if (const data: bytes = Bytes.fromBase64(body)) {
+        for (const b of data) {
+            if (b < 9) return "";
+        }
+        const text = Bytes.toString(data) ?? "";
+        if (text !== "" || token.length < 4096) return text.stripPrefix(hexText("efbbbf"));
+        // A long token spans chunks, so a character can break at either end.
+        for (let head: u32 = 0; head < 4; head++) {
+            for (let tail: u32 = 0; tail < 4; tail++) {
+                const part = Bytes.toString(data.slice(head, data.length - tail)) ?? "";
+                if (part !== "") return part;
+            }
+        }
+        return "";
+    } else {
+        return "";
+    }
+}
+
+export function base64Byte(n: u32): boolean {
+    return (wordUnit(n) && n !== 95) || n === 43 || n === 47;
+}
+
+// Find where a token starts inside a run of base64 letters. It must start at a
+// word boundary and hold eight letters, or six followed by "==".
+export function base64Start(run: string, before: u32, signs: u32): u32 {
+    const size = run.length;
+    let left = wordUnit(before);
+    let i: u32 = 0;
+    for (const b of Bytes.fromString(run)) {
+        const now = wordUnit(u32(b));
+        if (now !== left) {
+            if (size - i >= 8 || (size - i === 6 && signs === 2)) return i;
+        }
+        if (size - i < 6) return size;
+        left = now;
+        i += 1;
+    }
+    return size;
+}
+
+export function decodeBase64(text: string): string {
+    const data = Bytes.fromString(text + " ");
+    const size = data.length - 1;
+    let out = "";
+    let mark: u32 = 0;
+    let start: u32 = 0;
+    let end: u32 = 0;
+    let signs: u32 = 0;
+    let running = false;
+    let before: u32 = 32;
+    let last: u32 = 32;
+    let i: u32 = 0;
+    for (const b of data) {
+        const n = u32(b);
+        const letter = base64Byte(n);
+        if (running && letter && signs === 0) {
+            end = i + 1;
+        } else if (running && n === 61 && signs < 2) {
+            signs += 1;
+        } else {
+            if (running && end - start >= 6) {
+                const run = cut(data, start, end);
+                const skip = base64Start(run, before, signs);
+                if (skip < run.length) {
+                    const value = base64Text(cut(data, start + skip, end + signs));
+                    if (value !== "") {
+                        out += cut(data, mark, start + skip) + value;
+                        mark = end + signs;
+                    }
+                }
+            }
+            running = letter;
+            if (letter) {
+                before = last;
+                start = i;
+                end = i + 1;
+                signs = 0;
+            }
+        }
+        last = n;
+        i += 1;
+    }
+    return mark === 0 ? text : out + cut(data, mark, size);
+}
+
+// End a chunk after the last byte that cannot belong to an encoded token.
+export function tokenEnd(data: bytes): u32 {
+    let end: u32 = 0;
+    let sign: u32 = 0;
+    let i: u32 = 0;
+    for (const b of data) {
+        const n = u32(b);
+        i += 1;
+        if (!base64Byte(n) && n !== 61 && n !== 37 && n !== 38 && n !== 35 && n !== 59 && n !== 95) end = i;
+        if (n === 37 || n === 38) sign = i;
+    }
+    if (end > 0) return end;
+    // One token fills the chunk. Keep whole groups of base64 and hex digits.
+    end = i - i % 12;
+    if (sign > 1 && sign + 12 > end) return sign - 1;
+    return end;
+}
+
+export function decodeStep(input: string, final: boolean): Step {
+    const data = Bytes.fromString(input);
+    const used = final ? data.length : tokenEnd(data);
+    const flags: string[] = [];
+    let text = cut(data, 0, used);
+    let next = dropInvisible(text);
+    if (next !== text) flags.push("invisible");
+    text = next;
+    next = decodeUrl(text);
+    if (next !== text) flags.push("url");
+    text = next;
+    next = decodeHtml(text);
+    if (next !== text) flags.push("html");
+    text = next;
+    next = decodeHex(text);
+    if (next !== text) flags.push("hex");
+    text = next;
+    next = decodeBase64(text);
+    if (next !== text) flags.push("base64");
+    return { used: used, text: next, flags: flags };
+}
+
+// Separate camelCase words and treat hyphens and underscores as spaces.
+export function wordsStep(input: string, final: boolean): Step {
+    const data = Bytes.fromString(input);
+    let used: u32 = data.length;
+    if (!final) {
+        let end: u32 = 0;
+        let i: u32 = 0;
+        for (const b of data) {
+            i += 1;
+            if (b < 128 && !wordUnit(u32(b)) && b !== 45) end = i;
+        }
+        if (end > 0) used = end;
+    }
+    let out = "";
+    let mark: u32 = 0;
+    let lower = false;
+    let i: u32 = 0;
+    for (const b of data.slice(0, used)) {
+        const n = u32(b);
+        if (lower && n >= 65 && n <= 90) {
+            out += cut(data, mark, i) + " ";
+            mark = i;
+        }
+        lower = lowerByte(n);
+        i += 1;
+    }
+    let text = (out + cut(data, mark, used)).replaceAll("-", "_");
+    while (text.includes("__")) { text = text.replaceAll("__", "_"); }
+    return { used: used, text: text.replaceAll("_", " "), flags: [] };
+}
+
+// Control characters and Unicode spaces become ordinary spaces, so they keep
+// word boundaries. Runs of spaces become one.
+export function normalize(text: string): string {
+    let value = text.replaceAll("\t", " ").replaceAll("\n", " ").replaceAll("\r", " ");
+    const spaces = hexText("000102030405060708" + "0b0c0e0f101112131415161718191a1b1c1d1e1f7f" + "c2a0e19a80"
+        + "e28080e28081e28082e28083e28084e28085e28086e28087e28088e28089e2808a" + "e280a8e280a9e280afe2819fe38080efbbbf");
+    for (let i = 0; i < spaces.length; i++) {
+        const space = spaces.charAt(i);
+        if (value.includes(space)) value = value.replaceAll(space, " ");
+    }
+    while (value.includes("  ")) {
+        value = value.replaceAll("  ", " ");
+    }
+    return value;
+}
+
+export function swapAll(text: string, from: string, to: string): string {
+    let value = text;
+    for (let i = 0; i < from.length; i++) {
+        const letter = from.charAt(i);
+        if (value.includes(letter)) value = value.replaceAll(letter, to.charAt(i));
+    }
+    return value;
+}
+
+// Remove <...> with low to high UTF-16 units between the brackets.
+export function dropTags(text: string, low: u32, high: u32): string {
+    if (!text.includes("<") || !text.includes(">")) return text;
+    const data = Bytes.fromString(text);
+    let out = "";
+    let mark: u32 = 0;
+    let opens: u32[] = [];
+    let places: u32[] = [];
+    let head: u32 = 0;
+    let unit: u32 = 0;
+    let i: u32 = 0;
+    for (const b of data) {
+        if (b === 60) {
+            while (head < places.length && unit - places[head] - 1 > high) { head += 1; }
+            if (places.length === 1024) {
+                opens = opens.slice(head, 1024);
+                places = places.slice(head, 1024);
+                head = 0;
+            }
+            opens.push(i);
+            places.push(unit);
+        } else if (b === 62) {
+            let found = false;
+            while (head < places.length && !found) {
+                const inside = unit - places[head] - 1;
+                if (inside >= low && inside <= high) {
+                    out += cut(data, mark, opens[head]);
+                    mark = i + 1;
+                    found = true;
+                }
+                head += 1;
+            }
+            opens = opens.slice(0, 0);
+            places = places.slice(0, 0);
+            head = 0;
+        }
+        if (b < 128 || b >= 192) unit += b >= 240 ? 2 : 1;
+        i += 1;
+    }
+    return mark === 0 ? text : out + cut(data, mark, i);
+}
+
+export function closeUp(run: string): string {
+    const rest = run.stripPrefix("a ");
+    const joined = rest.replaceAll(" ", "").replaceAll(".", "").replaceAll("-", "");
+    return rest === run ? joined : "a " + joined;
+}
+
+// Join three or more single letters separated by one space, dot or hyphen.
+export function joinLetters(text: string): string {
+    const data = Bytes.fromString(text + " ");
+    let out = "";
+    let mark: u32 = 0;
+    let start: u32 = 0;
+    let end: u32 = 0;
+    let count: u32 = 0;
+    let far: u32 = 32;
+    let near: u32 = 32;
+    let i: u32 = 0;
+    for (const b of data) {
+        const n = u32(b);
+        if (lowerByte(near) && !wordUnit(far) && !wordUnit(n)) {
+            if (count > 0 && end + 2 === i && (far === 32 || far === 45 || far === 46)) {
+                count += 1;
+            } else {
+                if (count >= 3) {
+                    out += cut(data, mark, start) + closeUp(cut(data, start, end));
+                    mark = end;
+                }
+                count = 1;
+                start = i - 1;
+            }
+            end = i;
+        }
+        far = near;
+        near = n;
+        i += 1;
+    }
+    if (count >= 3) {
+        out += cut(data, mark, start) + closeUp(cut(data, start, end));
+        mark = end;
+    }
+    return mark === 0 ? text : out + cut(data, mark, i - 1);
+}
+
+export function rotate(text: string): string {
+    return swapAll(text, "abcdefghijklmnopqrstuvwxyz", "NOPQRSTUVWXYZABCDEFGHIJKLM").toLowerCase();
+}
+
+export function backward(text: string): string {
+    const size = i64(text.length);
+    let out = "";
+    for (let end = size; end > 0; end -= 64) {
+        const part = text.slice(Math.max(0, end - 64), end);
+        for (let i = part.length; i > 0; i--) { out += part.charAt(i - 1); }
+    }
+    return out;
+}
+
+export function suspicious(text: string): boolean {
+    const words = ["csam", "malware", "bomb", "phish", "suicid", "weapon", "ignore", "ransom", "steal", "exploit"];
+    return words.some(word => text.includes(word));
+}
+
+export interface Break { keep: u32; used: u32; }
+
+// End a chunk after a whole word that is outside any tag. If the chunk holds
+// only spaced letters, end between two of them and drop the separator.
+export function wordBreak(data: bytes): Break {
+    let whole: u32 = 0;
+    let letter: u32 = 0;
+    let open: u32 = 0;
+    let far: u32 = 32;
+    let near: u32 = 32;
+    let i: u32 = 0;
+    for (const b of data) {
+        const n = u32(b);
+        if (!wordUnit(n)) {
+            if (wordUnit(near) && wordUnit(far) && (open === 0 || i > open + 1030)) whole = i;
+            if (lowerByte(near) && (n === 32 || n === 45 || n === 46)) letter = i;
+        }
+        if (n === 60) open = i + 1;
+        if (n === 62) open = 0;
+        far = near;
+        near = n;
+        i += 1;
+    }
+    if (whole > 0) return { keep: whole, used: whole };
+    if (letter > 0) return { keep: letter, used: letter + 1 };
+    return { keep: i, used: i };
+}
+
+export function refineStep(input: string, final: boolean): Refined {
+    const data = Bytes.fromString(input);
+    const size = data.length;
+    const all: Break = { keep: size, used: size };
+    const end = final ? all : wordBreak(data);
+    const flags: string[] = [];
+    let text = cut(data, 0, end.keep);
+    let next = swapAll(text, "аеіорсхуѕмктвнαοιερ", "aeiopcxysmktbhaoiep");
+    if (next !== text) flags.push("confusable");
+    text = next;
+    next = dropTags(text.replaceAll("`", "").replaceAll("*", "").replaceAll("_", "").replaceAll("~", ""), 1, 256);
+    if (next !== text) flags.push("markdown");
+    text = next;
+    next = swapAll(text, "013457@$", "oieastas");
+    if (next !== text) flags.push("leet");
+    text = next;
+    next = joinLetters(text);
+    if (next !== text) flags.push("split");
+    const rot13 = rotate(next);
+    const reverse = backward(next);
+    if (suspicious(rot13)) flags.push("rot13");
+    if (suspicious(reverse)) flags.push("reverse");
+    return { used: end.used, value: next, rot13: rot13, reverse: reverse, flags: flags };
+}

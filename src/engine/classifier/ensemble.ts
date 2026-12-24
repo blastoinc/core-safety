@@ -1,3 +1,5 @@
+import { runBlasto } from "../../blasto-runtime.js";
+import { items, limits } from "../../host.js";
 import { deadline, type Hit, type SafetyClassifierBackend } from "../types.js";
 export function ensemble(...models: SafetyClassifierBackend[]): SafetyClassifierBackend {
   if (models.length < 2) throw Error("Expected multiple classifiers");
@@ -11,27 +13,25 @@ export function ensemble(...models: SafetyClassifierBackend[]): SafetyClassifier
       });
       const all = Promise.allSettled(
         models.map(async (m) => {
-          const hits = await deadline(m.classify(i), 10000);
+          const hits = await deadline(m.classify(i), limits.classifier);
           if (hits.some((h) => h.category === "S1")) resolveMatch([{ category: "S1" }]);
           return hits;
         }),
-      );
-      const outcome = await Promise.race([
-        match.then((hits) => ({ hits })),
-        all.then((votes) => ({ votes })),
-      ]);
-      if ("hits" in outcome) return outcome.hits;
-      const votes = outcome.votes;
-      const groups = votes.map((v) => (v.status === "fulfilled" ? v.value : []));
-      const hits = groups.flat();
-      if (votes.some((v) => v.status === "rejected") && !hits.some((h) => h.category === "S1"))
-        throw Error("Incomplete votes");
-      return hits.map((h) => ({
-        ...h,
-        review:
-          /S[567]/.test(h.category) &&
-          groups.some((g) => !g.some((v) => v.category === h.category && !v.review)),
-      }));
+      ).then((votes) => {
+        const groups = votes.map((v) => (v.status === "fulfilled" ? v.value : []));
+        const input = votes.map((v, n) => ({
+          failed: v.status === "rejected",
+          hits: groups[n].map((h) => ({ category: h.category, review: Boolean(h.review) })),
+        }));
+        const reviews = runBlasto("ensemble", "", "", JSON.stringify(input));
+        if (!reviews) throw Error("Incomplete votes");
+        const review = items<boolean>(reviews);
+        return groups.flat().map((h, n) => {
+          if (typeof review[n] !== "boolean") throw Error("Incomplete votes");
+          return { ...h, review: review[n] };
+        });
+      });
+      return Promise.race([match, all]);
     },
   };
 }

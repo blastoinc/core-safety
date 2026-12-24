@@ -1,0 +1,8 @@
+// Build the signed statement that Core verifies. The host signs the result with
+// Ed25519. It expires after 60 seconds and works once.
+export function statement(id: string, decision: string, categories: string[], method: string, path: string, bodyHash: string, screened: boolean, now: i64, nonce: string, key: string): string {
+    const head = `{"alg":"EdDSA","typ":"JWT","kid":${JSON.stringify(key)}}`;
+    const kind = screened ? "screened" : "fast";
+    const claims = `{"decision_id":${JSON.stringify(id)},"decision":${JSON.stringify(decision)},"categories":${JSON.stringify(categories)},"method":${JSON.stringify(method)},"path":${JSON.stringify(path)},"body_hash":${JSON.stringify(bodyHash)},"screened":${screened},"path_type":"${kind}","iat":${now},"exp":${now + 60},"nonce":${JSON.stringify(nonce)}}`;
+    return Bytes.toBase64Url(Bytes.fromString(head)) + "." + Bytes.toBase64Url(Bytes.fromString(claims));
+}

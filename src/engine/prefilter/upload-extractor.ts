@@ -1,23 +1,26 @@
-export const maxBytes = 10 * 1024 * 1024;
+import { runBlasto } from "../../blasto-runtime.js";
+import { chunks, limits, oneOf, steps } from "../../host.js";
 
-// Recognize uncompressed PDF literal strings, including adjacent TJ fragments.
-function literalText(raw: string) {
-  const strings: string[] = [];
-  for (const match of raw.matchAll(/\(((?:[^()\\]|\\.){1,8192})\)/g)) {
-    strings.push(
-      match[1].replace(/\\([0-7]{1,3}|.)/g, (_, s: string) =>
-        /^[0-7]/.test(s) ? String.fromCharCode(parseInt(s, 8)) : s,
-      ),
-    );
-  }
-  return `${strings.join("")}\n${strings.join(" ")}`;
-}
-export function extract(bytes: Uint8Array, mime = "", limit = maxBytes) {
+type Step = { used: number; text: string };
+type PdfPart = { used: number; shows: boolean; joined: string; spaced: string };
+export function extract(bytes: Uint8Array, mime = "", limit = limits.upload) {
   const raw = new TextDecoder().decode(bytes.subarray(0, limit));
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: separate binary stream runs
-  let text = raw.replace(/[\x00-\x08\x0e-\x1f]/g, " ");
-  if (mime.includes("html")) text += `\n${raw.replace(/<[^>]{0,512}>/g, "")}`;
-  if ((mime.includes("pdf") || raw.startsWith("%PDF")) && /\bT[Jj]\b/.test(raw))
-    text += `\n${literalText(raw)}`;
+  const answer = runBlasto("upload-kind", mime, raw.slice(0, 8).replaceAll("\0", " "));
+  const kind = oneOf(answer, "text", "html", "pdf", "html pdf");
+  let text = "";
+  for (const chunk of chunks(raw)) text += runBlasto("printable", "", "", chunk);
+  if (kind.includes("html")) {
+    text += "\n";
+    for (const step of steps<Step>("html", raw, { used: "count", text: "text" })) text += step.text;
+  }
+  if (kind.includes("pdf")) {
+    const shape = { used: "count", shows: "flag", joined: "text", spaced: "text" } as const;
+    const parts = [...steps<PdfPart>("pdf", raw, shape)];
+    if (parts.some((part) => part.shows))
+      text += `\n${parts.map((part) => part.joined).join("")}\n${parts
+        .map((part) => part.spaced)
+        .filter(Boolean)
+        .join(" ")}`;
+  }
   return { text, truncated: bytes.length > limit };
 }

@@ -6,6 +6,6 @@ Health, status, capabilities, static assets, sign-in, OIDC, event and browser st
 
 The gateway screens chat, tasks, job append and answer, schedules, help, bots, agents, uploads and connectors. It inspects JSON values alongside the raw body and includes query values. If the screened text is empty or contains only whitespace, punctuation or JSON delimiters, the gateway skips the classifier. Prefilters, rules and configured hash checks still apply. The signed request still has `screened=true`. Job paths share short category history.
 
-GET /api/jobs/{id} replies are screened by default. Node heartbeat and completion reports are checked on receipt. Supply `killSwitch: async decisionId => ...` to react to blocked reports. A report may arrive after execution. Screen the tool before invocation too.
+GET /api/jobs/{id} replies are screened by default, even when the request has an upgrade header. Node heartbeat and completion reports are checked on receipt. Supply `killSwitch: async decisionId => ...` to react to blocked reports. A report may arrive after execution. Screen the tool before invocation too.
 
 A denial returns HTTP 403 with `ok: false`, `api_version: "v1"`, `code: "safety_blocked"`, error, category and decision_id. Show safe_response when present. Retry service failures (503) with backoff. Never route around the gateway.

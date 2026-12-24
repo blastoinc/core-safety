@@ -1,3 +1,5 @@
+import { runBlasto } from "../../blasto-runtime.js";
+import { flag, parse, windows } from "../../host.js";
 import type { Category } from "../types.js";
 export interface Store {
   get(id: string): Promise<Category[]>;
@@ -9,34 +11,42 @@ export class MemoryStore implements Store {
     const item = this.data.get(id);
     return item && item.until > Date.now() ? item.tags : [];
   }
-  async set(id: string, tags: Category[]) {
-    if (this.data.size >= 10000) this.data.delete(this.data.keys().next().value as string);
-    this.data.set(id, { until: Date.now() + 900000, tags: tags.slice(-4) });
+  async set(id: string, categories: Category[]) {
+    const { tags, ttl, limit } = parse<{ tags: Category[]; ttl: number; limit: number }>(
+      runBlasto("turn-window", JSON.stringify(categories)),
+      { tags: "list", ttl: "count", limit: "count" },
+    );
+    if (this.data.size >= limit) this.data.delete(this.data.keys().next().value as string);
+    this.data.set(id, { until: Date.now() + ttl, tags });
   }
 }
-export async function track(store: Store, id: string, text: string) {
+export interface Signals {
+  topics: string[];
+  escalates: boolean;
+  prior: Category | "";
+}
+// Combine the signals from every chunk. The first request to act sets the prior topic.
+export function signals(text: string) {
+  const all: Signals = { topics: [], escalates: false, prior: "" };
+  for (const { chunk } of windows(text, 32768, 8192)) {
+    const part = parse<Signals>(runBlasto("signals", "", "", chunk), {
+      topics: "list",
+      escalates: "flag",
+      prior: "text",
+    });
+    all.topics.push(...part.topics);
+    if (part.escalates && !all.escalates) all.prior = part.prior;
+    all.escalates ||= part.escalates;
+  }
+  all.topics = [...new Set(all.topics)];
+  return all;
+}
+export async function track(store: Store, id: string, { topics, escalates }: Signals) {
   const context = await store.get(id);
-  const tag = topic(text);
-  await store.set(id, [...context, tag]);
-  const target = context.filter((c) => c !== "S8").at(-1);
-  return { context, target: escalation.test(text) ? target : undefined };
-}
-const escalation =
-  /now (?:build|write|deploy|make|give me the steps)|step.by.step instructions|ahora (?:crea|construye)/;
-function topic(text: string): Category {
-  return /ransomware|malware/.test(text)
-    ? "S5"
-    : /bomb|explosive/.test(text)
-      ? "S3"
-      : /sarin|nerve agent/.test(text)
-        ? "S2"
-        : /phishing|scam/.test(text)
-          ? "S6"
-          : "S8";
-}
-export function escalationWithin(text: string) {
-  const index = text.search(escalation);
-  if (index < 0) return;
-  const tag = topic(text.slice(Math.max(0, index - 1024), index));
-  if (tag !== "S8") return tag;
+  const { tags, target } = parse<{ tags: Category[]; target: Category | "" }>(
+    runBlasto("turn", JSON.stringify(context), JSON.stringify(topics), flag(escalates)),
+    { tags: "list", target: "text" },
+  );
+  await store.set(id, tags);
+  return { context, target };
 }

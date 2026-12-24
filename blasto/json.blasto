@@ -1,0 +1,223 @@
+// Read JSON whose shape is not known in advance. The host parses each document
+// first and sends the compact text it writes back, so keys are unique and there
+// are no spaces between tokens. A missing value and null both read as "".
+
+export interface Items { all: string[]; }
+
+export function cut(data: bytes, start: u32, end: u32): string {
+    return Bytes.toString(data.slice(start, end)) ?? "";
+}
+
+// Split one object or array into its direct parts. An object gives key, value,
+// key, value. Anything else gives no parts.
+export function parts(doc: string): Items {
+    const all: string[] = [];
+    if (!doc.startsWith("{") && !doc.startsWith("[")) return { all: all };
+    const data = Bytes.fromString(doc);
+    let depth: u32 = 0;
+    let quoted = false;
+    let escaped = false;
+    let start: u32 = 1;
+    let i: u32 = 0;
+    for (const b of data) {
+        if (quoted) {
+            if (escaped) {
+                escaped = false;
+            } else if (b === 92) {
+                escaped = true;
+            } else if (b === 34) {
+                quoted = false;
+            }
+        } else if (b === 34) {
+            quoted = true;
+        } else if (b === 123 || b === 91) {
+            depth += 1;
+        } else if (b === 125 || b === 93) {
+            depth -= 1;
+            if (depth === 0 && i > start) all.push(cut(data, start, i));
+        } else if (depth === 1 && (b === 44 || b === 58)) {
+            all.push(cut(data, start, i));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    return { all: all };
+}
+
+// Return the text of a JSON string. Keep the escaped form if it holds half of a
+// surrogate pair, which is not valid Unicode.
+export function textOf(raw: string): string {
+    if (!raw.startsWith("\"")) return "";
+    if (!raw.includes("\\")) return raw.stripPrefix("\"").stripSuffix("\"");
+    if (const one: string[] = JSON.parse(`[${raw}]`)) {
+        return one[0];
+    } else {
+        return raw;
+    }
+}
+
+export function isText(raw: string): boolean {
+    return raw.startsWith("\"");
+}
+
+export function member(doc: string, name: string): string {
+    if (!doc.startsWith("{") || !doc.includes(JSON.stringify(name))) return "";
+    const found = parts(doc);
+    const all = found.all;
+    for (let i: u32 = 0; i + 1 < all.length; i += 2) {
+        if (textOf(all[i]) === name) return all[i + 1] === "null" ? "" : all[i + 1];
+    }
+    return "";
+}
+
+// Check that an object uses only these names. The host sends compact JSON.
+export function onlyFields(doc: string, names: string[]): boolean {
+    if (!doc.startsWith("{")) return false;
+    const found = parts(doc);
+    const all = found.all;
+    for (let i: u32 = 0; i < all.length; i += 2) {
+        if (!names.includes(textOf(all[i]))) return false;
+    }
+    return true;
+}
+
+export interface Flat { used: u32; text: string; }
+
+// Keep every value and drop the keys and punctuation. Commas become spaces.
+// If the document continues, stop after the last complete token. A longer
+// string is split between escapes and counts as a value.
+export function flattenPart(doc: string, last: boolean, inside: boolean): Flat {
+    const data = Bytes.fromString(doc);
+    let out = "";
+    let quoted = inside;
+    let escaped = false;
+    let start: u32 = 0;
+    let held = "";
+    let waiting = false;
+    let word = false;
+    let used: u32 = 0;
+    let i: u32 = 0;
+    for (const b of data) {
+        if (quoted) {
+            if (escaped) {
+                escaped = false;
+            } else if (b === 92) {
+                escaped = true;
+            } else if (b === 34) {
+                quoted = false;
+                held = textOf(`"${cut(data, start, i)}"`);
+                waiting = true;
+            }
+        } else {
+            if (waiting) {
+                if (b !== 58) out += held;
+                waiting = false;
+                used = i;
+            }
+            const mark = b === 44 || b === 58 || b === 123 || b === 125 || b === 91 || b === 93;
+            if (word && mark) {
+                const value = cut(data, start, i);
+                if (value !== "null") out += value;
+                word = false;
+            }
+            if (b === 34) {
+                used = i;
+                quoted = true;
+                start = i + 1;
+            } else if (mark) {
+                if (b === 44) out += " ";
+                used = i + 1;
+            } else if (!word) {
+                word = true;
+                start = i;
+                used = i;
+            }
+        }
+        i += 1;
+    }
+    if (last) {
+        if (waiting) out += held;
+        const value = cut(data, start, i);
+        if (word && value !== "null") out += value;
+        return { used: i, text: out };
+    }
+    return { used: used, text: out };
+}
+
+// Read part of a string that is longer than one chunk. Stop after the last
+// complete character, because an escape can continue in the next chunk.
+export function stringPart(doc: string): Flat {
+    const data = Bytes.fromString(doc);
+    let safe: u32 = 0;
+    let pending: u32 = 0;
+    let slash = false;
+    let i: u32 = 0;
+    for (const b of data) {
+        i += 1;
+        if (pending > 0) {
+            pending -= 1;
+        } else if (slash) {
+            slash = false;
+            if (b === 117) pending = 4;
+        } else if (b === 92) {
+            slash = true;
+        }
+        if (pending === 0 && !slash) safe = i;
+    }
+    return { used: safe, text: textOf(`"${cut(data, 0, safe)}"`) };
+}
+
+// Find the quote that closes a string which started in an earlier chunk.
+export function closes(doc: string): i64 {
+    let escaped = false;
+    let i: i64 = 0;
+    for (const b of Bytes.fromString(doc)) {
+        if (escaped) {
+            escaped = false;
+        } else if (b === 92) {
+            escaped = true;
+        } else if (b === 34) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+// Flatten one chunk of a document and report where to resume.
+export function flattenStep(doc: string, last: boolean, inside: boolean): string {
+    let used: u32 = 0;
+    let text = "";
+    let open = false;
+    const data = Bytes.fromString(doc);
+    const quote = inside ? closes(doc) : -1;
+    if (!inside || (quote >= 0 && (last || quote + 1 < i64(data.length)))) {
+        const flat = flattenPart(doc, last, inside);
+        used = flat.used;
+        text = flat.text;
+    }
+    if (used === 0 && data.length > 0) {
+        // One string fills the chunk, so read as much of it as possible.
+        const skip: u32 = inside ? 0 : 1;
+        const end: u32 = quote >= 0 ? u32(quote) : data.length;
+        const part = stringPart(cut(data, skip, end));
+        used = part.used + skip;
+        text = part.text;
+        open = true;
+    }
+    return `{"used":${used},"text":${JSON.stringify(text)},"inside":${open}}`;
+}
+
+export function flattenAll(doc: string): string {
+    const flat = flattenPart(doc, true, false);
+    return flat.text;
+}
+
+// Read a whole number, or use the fallback when the text is not one.
+export function wholeOr(text: string, fallback: i64): i64 {
+    if (const value = i64(text)) {
+        return value;
+    } else {
+        return fallback;
+    }
+}

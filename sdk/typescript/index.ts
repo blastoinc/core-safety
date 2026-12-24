@@ -1,10 +1,10 @@
-import { verifyAttestation } from "../../src/engine/attestation/ed25519.js";
+import { verifyAttestation } from "../../src/engine/attestation/verify.js";
 
 export {
   MemoryReplay,
   type ReplayCache,
   verifyAttestation,
-} from "../../src/engine/attestation/ed25519.js";
+} from "../../src/engine/attestation/verify.js";
 export interface Result {
   allowed: boolean;
   decision: string;

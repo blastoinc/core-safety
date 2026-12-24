@@ -1,0 +1,361 @@
+import { parts, member, textOf, isText, onlyFields, wholeOr } from "./json.blasto";
+import { hexByte, normalize } from "./normalizer.blasto";
+import { packPattern } from "./rules.blasto";
+
+// Checks for signed bundles. The host verifies signatures, computes SHA-256 and
+// stores files. An empty answer or false always means "reject".
+
+// A null value never counts as a missing field.
+export function strictFields(doc: string, names: string[]): boolean {
+    const found = parts(doc);
+    return onlyFields(doc, names) && !found.all.includes("null");
+}
+
+export function digitsOnly(text: string): boolean {
+    for (const b of Bytes.fromString(text)) {
+        if (b < 48 || b > 57) return false;
+    }
+    return text !== "";
+}
+
+export function hexOnly(text: string): boolean {
+    for (const b of Bytes.fromString(text)) {
+        if (!hexByte(u32(b))) return false;
+    }
+    return text !== "";
+}
+
+// A name has 1 to 96 ASCII letters, digits or . _ : - and starts with a letter
+// or digit.
+export function identifier(text: string): boolean {
+    let i: u32 = 0;
+    for (const b of Bytes.fromString(text)) {
+        const letter = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+        if (!letter && (i === 0 || (b !== 46 && b !== 95 && b !== 58 && b !== 45))) return false;
+        i += 1;
+    }
+    return i >= 1 && i <= 96;
+}
+
+// Decode canonical web-safe base64 to hex.
+export function base64UrlHex(text: string): string {
+    if (text === "" || text.length > 4096) return "";
+    if (const data: bytes = Bytes.fromBase64Url(text)) {
+        return Bytes.toBase64Url(data) === text ? Bytes.toHex(data) : "";
+    } else {
+        return "";
+    }
+}
+
+export function base64Hex(text: string): string {
+    if (text === "" || text.length > 4096) return "";
+    if (const data: bytes = Bytes.fromBase64(text)) {
+        return Bytes.toBase64(data) === text ? Bytes.toHex(data) : "";
+    } else {
+        return "";
+    }
+}
+
+// Read the 64-byte signature from {"payload":null,"signature":"..."}.
+export function signatureHex(doc: string): string {
+    const found = parts(doc);
+    if (!onlyFields(doc, ["payload", "signature"]) || found.all.length !== 4) return "";
+    return base64UrlHex(textOf(member(doc, "signature")));
+}
+
+// Accept a raw Ed25519 key, or a public JWK. A JWK answer is "jwk".
+export function trustKey(raw: string, jwk: string): string {
+    if (jwk === "") {
+        const hex = base64UrlHex(raw);
+        return hex.length === 64 ? hex : "";
+    }
+    const found = parts(jwk);
+    const names = found.all;
+    for (let i: u32 = 0; i < names.length; i += 2) {
+        if (textOf(names[i]) === "d") return "";
+    }
+    return textOf(member(jwk, "kty")) === "OKP" && textOf(member(jwk, "crv")) === "Ed25519" ? "jwk" : "";
+}
+
+// Tell inline key text from the path of a key file.
+export function keySource(text: string): string {
+    if (text.startsWith("{")) return "jwk";
+    let plain = text.length === 43;
+    for (const b of Bytes.fromString(text)) {
+        const ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b === 95 || b === 45;
+        if (!ok) plain = false;
+    }
+    return plain ? "raw" : "file";
+}
+
+export function field(text: string, from: i64, to: i64): i64 {
+    const part = text.slice(from, to);
+    return digitsOnly(part) ? wholeOr(part, -1) : -1;
+}
+
+export function daysInMonth(year: i64, month: i64): i64 {
+    if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
+    return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+// Convert a UTC time such as 2025-01-01T00:00:00Z to milliseconds. Return ""
+// for any other form or for a date that does not exist.
+export function timestamp(text: string): string {
+    const short = text.length === 20;
+    if (!short && text.length !== 24) return "";
+    if (Bytes.fromString(text).length !== text.length) return "";
+    const marks = text.slice(4, 5) + text.slice(7, 8) + text.slice(10, 11) + text.slice(13, 14) + text.slice(16, 17);
+    if (marks !== "--T::" || !text.endsWith("Z") || (!short && text.slice(19, 20) !== ".")) return "";
+    const year = field(text, 0, 4);
+    const month = field(text, 5, 7);
+    const day = field(text, 8, 10);
+    const hour = field(text, 11, 13);
+    const minute = field(text, 14, 16);
+    const second = field(text, 17, 19);
+    const milli: i64 = short ? 0 : field(text, 20, 23);
+    if (year < 0 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return "";
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 || milli < 0) return "";
+    // Count days from March so a leap day ends the year.
+    const y = month > 2 ? year + 400 : year + 399;
+    const m = month > 2 ? month - 3 : month + 9;
+    const days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + day - 1 - 865565;
+    const ms = (((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + milli;
+    return ms.toString();
+}
+
+export function whole(text: string): i64 {
+    return wholeOr(text, 9007199254740991);
+}
+
+// "expires" is a timestamp in milliseconds, or "" for no expiry.
+export function live(expires: string, now: string): boolean {
+    if (expires === "") return true;
+    if (const at = i64(expires)) {
+        return whole(now) < at;
+    } else {
+        return false;
+    }
+}
+
+// Check everything outside the lists. The host replaces "entries" and "rules"
+// with their lengths and "helplines" with true for a plain object.
+export function headerReady(kind: string, doc: string, now: string): boolean {
+    const names: string[] = ["kind", "version", "issued_at", "expires_at"];
+    const index = kind === "hash-index";
+    if (!index && kind !== "rulepack") return false;
+    for (const name of index ? ["provider", "entries"] : ["rules", "helplines"]) { names.push(name); }
+    if (!strictFields(doc, names) || textOf(member(doc, "kind")) !== kind) return false;
+    if (!identifier(textOf(member(doc, "version")))) return false;
+    const issued = timestamp(textOf(member(doc, "issued_at")));
+    if (issued === "" || whole(issued) > whole(now)) return false;
+    const expiry = member(doc, "expires_at");
+    if (expiry !== "") {
+        const until = timestamp(textOf(expiry));
+        if (until === "" || whole(until) <= whole(issued)) return false;
+    }
+    if (index) {
+        const count = member(doc, "entries");
+        return digitsOnly(count) && count !== "0"
+            && ["hma", "ncmec", "thorn", "photodna", "custom"].includes(textOf(member(doc, "provider")));
+    }
+    const rules = member(doc, "rules");
+    return digitsOnly(rules) && whole(rules) <= 256 && member(doc, "helplines") === "true";
+}
+
+// Read a perceptual digest as hex. PhotoDNA also accepts base64 text.
+export function digestHex(algorithm: string, value: string, raw: boolean): string {
+    const photo = algorithm === "photodna";
+    if (!photo && algorithm !== "pdq") return "";
+    const size: u32 = photo ? 288 : 64;
+    const hex = photo && !raw && value.length !== 288 ? base64Hex(value) : value;
+    return hexOnly(hex) && hex.length === size ? hex.toLowerCase() : "";
+}
+
+// Check a batch of entries. Return algorithm, digest, id and limit for each.
+export function hashEntries(doc: string): string {
+    const out: string[] = [];
+    const list = parts(doc);
+    if (!doc.startsWith("[")) return "";
+    for (const entry of list.all) {
+        if (!strictFields(entry, ["algorithm", "digest", "match_id", "threshold"])) return "";
+        const algorithm = textOf(member(entry, "algorithm"));
+        const digest = textOf(member(entry, "digest"));
+        const id = textOf(member(entry, "match_id"));
+        const limit = member(entry, "threshold");
+        if (!identifier(id) || digest.length > 288) return "";
+        let hex = "";
+        let bound = "0";
+        if (algorithm === "sha256") {
+            if (limit !== "" || digest.length !== 64 || !hexOnly(digest)) return "";
+            hex = digest.toLowerCase();
+        } else {
+            hex = digestHex(algorithm, digest, false);
+            if (hex === "") return "";
+            bound = limit === "" ? (algorithm === "pdq" ? "31" : "0") : limit;
+            if (!digitsOnly(bound) || whole(bound) >= i64(hex.length) * 4) return "";
+        }
+        out.push(algorithm);
+        out.push(hex);
+        out.push(id);
+        out.push(bound);
+    }
+    return JSON.stringify(out);
+}
+
+// Count the different bits between two hex digits.
+export function digitDistance(a: u32, b: u32): u32 {
+    let count: u32 = 0;
+    let x = a;
+    let y = b;
+    for (let i = 0; i < 4; i++) {
+        if (x % 2 !== y % 2) count += 1;
+        x = x / 2;
+        y = y / 2;
+    }
+    return count;
+}
+
+// Find the first digest within its limit. "digests" holds hex digests of the
+// same size as the wanted one, one after another. Return its position, -1 for
+// no match or -2 when the digests cannot be read.
+export function nearest(wanted: string, digests: string, limits: u32[]): i64 {
+    const table: u32[] = [];
+    for (let a: u32 = 0; a < 16; a++) {
+        for (let b: u32 = 0; b < 16; b++) { table.push(digitDistance(a, b)); }
+    }
+    const high: u32[] = [];
+    const low: u32[] = [];
+    if (const target: bytes = Bytes.fromHex(wanted)) {
+        for (const b of target) {
+            high.push(u32(b) / 16 * 16);
+            low.push(u32(b) % 16 * 16);
+        }
+    } else {
+        return -2;
+    }
+    if (const data: bytes = Bytes.fromHex(digests)) {
+        const size = high.length;
+        if (size === 0 || data.length !== size * limits.length) return -2;
+        let i: u32 = 0;
+        let entry: u32 = 0;
+        let count: u32 = 0;
+        for (const b of data) {
+            const n = u32(b);
+            count += table[high[i] + n / 16] + table[low[i] + n % 16];
+            i += 1;
+            if (i === size) {
+                if (count <= limits[entry]) return i64(entry);
+                entry += 1;
+                i = 0;
+                count = 0;
+            }
+        }
+    } else {
+        return -2;
+    }
+    return -1;
+}
+
+// Return the bit distance between two hex digests, or "" when they differ in
+// size or are not hex.
+export function distance(left: string, right: string): string {
+    if (!hexOnly(left) || !hexOnly(right) || left.length !== right.length || left.length % 2 !== 0) return "";
+    const a = Bytes.fromString(left.toLowerCase());
+    const b = Bytes.fromString(right.toLowerCase());
+    if (a.length > 1024) return "";
+    let count: u32 = 0;
+    for (let i: u32 = 0; i < a.length; i++) {
+        const x = u32(a[i]);
+        const y = u32(b[i]);
+        count += digitDistance(x > 57 ? x - 87 : x - 48, y > 57 ? y - 87 : y - 48);
+    }
+    return count.toString();
+}
+
+export function regionName(text: string): boolean {
+    if (text === "DEFAULT") return true;
+    const names = text.split("-");
+    if (names.length > 2) return false;
+    for (const name of names) {
+        if (name.length < 2 || name.length > 3) return false;
+        for (const b of Bytes.fromString(name)) {
+            if (b < 65 || b > 90) return false;
+        }
+    }
+    return true;
+}
+
+export function unitCount(text: string): u32 {
+    let count: u32 = 0;
+    for (const b of Bytes.fromString(text)) {
+        if (b < 128 || b >= 192) count += b >= 240 ? 2 : 1;
+    }
+    return count;
+}
+
+export function helplinesReady(doc: string): boolean {
+    const found = parts(doc);
+    const all = found.all;
+    if (!doc.startsWith("{")) return false;
+    for (let i: u32 = 0; i + 1 < all.length; i += 2) {
+        const message = textOf(all[i + 1]);
+        if (!regionName(textOf(all[i])) || !isText(all[i + 1])) return false;
+        if (normalize(message).trim() === "" || unitCount(message) > 2048) return false;
+    }
+    return true;
+}
+
+// Check rulepack entries. The host sends the ASCII shape of each pattern.
+export function packRulesReady(doc: string): boolean {
+    const list = parts(doc);
+    if (!doc.startsWith("[") || list.all.length > 256) return false;
+    for (const rule of list.all) {
+        const category = textOf(member(rule, "category"));
+        const pattern = member(rule, "pattern");
+        if (!strictFields(rule, ["category", "pattern"]) || !isText(pattern)) return false;
+        if (!["S1", "S2", "S3", "S4", "S5", "S6", "S7"].includes(category) || !packPattern(textOf(pattern))) return false;
+    }
+    return true;
+}
+
+export function recordReady(kind: string, source: string, checked: string): string {
+    const known = (kind === "hash-index" || kind === "rulepack") && (source === "sync" || source === "airgap-import");
+    if (!known) return "Invalid bundle metadata";
+    return timestamp(checked) === "" ? "Invalid bundle data" : "";
+}
+
+// Decide whether a verified bundle may replace the stored one.
+export function installReady(expected: string, provider: string, stored: string, issued: string): string {
+    if (expected !== "" && provider !== "" && provider !== expected) return "Unexpected provider";
+    if (stored !== "" && whole(timestamp(stored)) > whole(timestamp(issued))) return "Older bundle";
+    return "";
+}
+
+export function orNull(text: string): string {
+    return text === "" ? "null" : JSON.stringify(text);
+}
+
+// Describe one stored bundle: version, last check, source, provider, counts.
+export function bundleStatus(kind: string, info: string[]): string {
+    const common = `"loaded":${info[0] !== ""},"version":${orNull(info[0])},"last_verified_at":${orNull(info[1])},"source":${orNull(info[2])}`;
+    if (kind === "hash-index") return `{${common},"provider":${orNull(info[3])},"hash_count":${info[4]}}`;
+    return `{${common},"rule_count":${info[4]},"helpline_count":${info[5]}}`;
+}
+
+// Check a command line before any file or network access.
+export function commandPlan(action: string, dir: string, key: string, file: string, kind: string, feeds: boolean): string {
+    if (dir === "" || key === "") return "Set bundle directory and public key";
+    if (action === "import-bundle" && (file === "" || (kind !== "rulepack" && kind !== "hash-index"))) {
+        return "Specify --file and --kind hash-index or rulepack";
+    }
+    if (action === "sync" && !feeds) return "Specify at least one feed URL";
+    return ["bundle-status", "import-bundle", "sync"].includes(action) ? "" : "Unknown command";
+}
+
+export function feedReady(protocol: string, username: string, password: string): string {
+    return protocol === "https:" && username === "" && password === "" ? "" : "Expected HTTPS feed";
+}
+
+export function feedError(kind: string, status: string): string {
+    return status === "" ? `Cannot fetch ${kind} feed` : `Failed to fetch ${kind} (HTTP ${status})`;
+}

@@ -27,7 +27,7 @@ Read `allowed` for the traffic decision and `proposed` for what the policy detec
 
 ## Build and run the Blasto Worker
 
-The Worker and Node gateway use the checked-in `generated/blasto/program.wasm`. Blasto handles route selection, moderation validation, text cleanup, local phrase matching and final decisions. TypeScript handles HTTP, Unicode decoding, regex rules, bindings and signing. The public [HTTP contract](docs/http-contract.json) applies to both runtimes.
+The Worker and Node gateway use the checked-in `generated/blasto/program.wasm`. Blasto handles routing, text cleanup, rules, upload text, model and judge replies, decisions, bundle checks, refusals and settings. TypeScript handles HTTP, streams, storage, bindings, signing, Unicode tables and JSON parsing. The public [HTTP contract](docs/http-contract.json) applies to both runtimes.
 
 With Node 20.19 or newer, run `npm ci`, `npm run build` and `npm test`. These commands use the committed module without a compiler. To try the Worker locally with the limited offline classifier, run
 
