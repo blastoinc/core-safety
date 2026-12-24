@@ -1,12 +1,14 @@
 {
   "blastospec": "1.0",
   "name": "core-safety",
+  "repository": "blastoinc/core-safety",
   "version": "0.1.0",
   "license": "Apache-2.0",
   "runtime": ["node", "cloudflare-workers"],
   "http": {
-    "GET": ["/health", "/v1/policy", "/.well-known/core-safety-keys.json"],
+    "GET": ["/health", "/v1/policy", "/v1/bundles/status", "/.well-known/core-safety-keys.json"],
     "POST": ["/v1/moderate", "/v1/moderations", "/v1/evaluate", "/openai/v1/chat/completions", "/openai/v1/completions", "/openai/v1/responses", "/openai/v1/embeddings", "/anthropic/v1/messages"],
+    "proxy": {"openai": "/openai/v1/*", "anthropic": "/anthropic/v1/*"},
     "core": {"routes": "/*", "attestation": "X-Core-Safety-Attestation", "blocked": {"status":403,"code":"safety_blocked"}}
   },
   "policy": "policies/default-policy.json",
