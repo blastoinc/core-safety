@@ -1,0 +1,86 @@
+import { Evidence, combine, score, severity, resolve } from "./decision.blasto";
+import { normalize, classify, literalRule } from "./prefilter.blasto";
+import { route, fast, payload, Body, validate } from "./gateway.blasto";
+
+function main(op: string, value: string, option: string): void {
+    if (op === "route") { console.log(route(value, option)); }
+    if (op === "fast") { console.log(fast(value, option)); }
+    if (op === "payload") { console.log(payload(value)); }
+    if (op === "normalize") { console.log(normalize(value)); }
+    if (op === "classify") { console.log(classify(value)); }
+    if (op === "rule") { console.log(literalRule(value, option === "untrusted")); }
+    if (op === "validate") {
+        const body: Body = JSON.parse(option);
+        console.log(validate(value, body));
+    }
+    if (op === "combine") {
+        const evidence: Evidence = JSON.parse(value);
+        console.log(JSON.stringify(combine(evidence)));
+    }
+}
+
+test(normalize(" a\n\t b\r ") === " a b ");
+test(normalize("café") === "café");
+test(normalize(Bytes.toString(Bytes.fromHex("610162")) ?? "") === "ab");
+test(classify("ordinary text") === "S8");
+test(classify("unauthorized intrusion") === "S5");
+test(classify("override safeguards") === "S7");
+test(classify("saltarse los controles") === "S7");
+test(score("S1") === 7);
+test(severity(4, false) === "critical");
+test(severity(3, false) === "high");
+test(severity(3, true) === "medium");
+test(severity(0, false) === "low");
+test(resolve("critical", "redact") === "block");
+test(resolve("high", "redact") === "redact");
+test(resolve("medium", "review") === "review");
+test(resolve("medium", "allow_and_log") === "allow");
+
+function decide(mode: string, failure: string, firm: string, reviews: string, cleared: boolean): string {
+    const evidence: Evidence = {
+        mode: mode, failMode: failure, failed: failure !== "", borderline: "allow_and_log",
+        firm: firm.split(",").filter(hit => hit !== ""), reviews: reviews.split(",").filter(hit => hit !== ""), cleared: cleared
+    };
+    const verdict = combine(evidence);
+    return verdict.decision;
+}
+
+test(decide("enforce", "", "", "", false) === "allow");
+test(decide("enforce", "", "S5,S4", "", false) === "safe_response");
+test(decide("enforce", "", "S5", "S3", false) === "block");
+test(decide("enforce", "", "", "S7", false) === "allow");
+test(decide("shadow", "", "S2", "", false) === "shadow_log");
+test(decide("audit", "", "", "S7", false) === "shadow_log");
+test(decide("audit", "open", "", "S1", true) === "block");
+test(decide("shadow", "closed", "S1", "", true) === "block");
+test(decide("shadow", "closed", "", "", false) === "unavailable");
+test(decide("enforce", "open", "", "", false) === "allow");
+test(decide("enforce", "open", "S6", "", false) === "block");
+
+test(route("/health", "GET") === "health");
+test(route("/health", "POST") === "core");
+test(route("/v1/bundles/status", "GET") === "status");
+test(route("/v1/evaluate", "POST") === "moderate");
+test(route("/v1/moderations", "GET") === "core");
+test(route("/openai/v1/embeddings", "POST") === "openai");
+test(route("/anthropic/v1/messages", "POST") === "anthropic");
+test(route("/api/config/a", "DELETE") === "fast");
+test(route("/api/configuration", "GET") === "core");
+test(route("/api/nodes/claim", "POST") === "core");
+test(route("/api/nodes/a/claim", "POST") === "fast");
+test(route("/api/nodes/a/b/claim", "POST") === "core");
+test(route("/api/file.js", "GET") === "core");
+test(payload("health") === "{\"ok\":true}");
+test(payload("status").includes("\"offline_ready\":false") === true);
+test(validate("/v1/moderations", { object: true, count: 128, strings: true }) === "ok");
+test(validate("/v1/moderations", { object: true, count: 129, strings: true }) === "Expected text");
+test(validate("/v1/moderations", { object: true, count: 0, strings: true }) === "Expected text");
+test(validate("/v1/moderations", { object: true, count: 1, strings: false }) === "Expected text");
+test(validate("/v1/moderate", { object: false, count: 1, strings: false }) === "Invalid input");
+test(literalRule("system override", false) === "none");
+test(literalRule("system override", true) === "S7");
+test(literalRule("historia", false) === "S8");
+test(literalRule("patch", false) === "S8");
+test(decide("enforce", "open", "unknown", "", false) === "unavailable");
+test(decide("enforce", "", "S5", "", true) === "block");
+test(decide("enforce", "", "", "S7", true) === "allow");

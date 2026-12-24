@@ -1,3 +1,4 @@
+import { runBlasto } from "../blasto-runtime.js";
 import type { Decision, engine } from "../engine/combine/decision.js";
 import type { Direction } from "../engine/types.js";
 export function flatten(x: unknown): string {
@@ -44,11 +45,18 @@ export async function moderate(path: string, raw: string, check: ReturnType<type
   } catch {
     return new Response("Invalid JSON", { status: 400 });
   }
-  if (!data || typeof data !== "object") return new Response("Invalid input", { status: 400 });
+  const items = Array.isArray(data?.input) ? data.input : [data?.input];
+  const validation = runBlasto(
+    "validate",
+    path,
+    JSON.stringify({
+      object: Boolean(data && typeof data === "object"),
+      count: items.length,
+      strings: items.every((item: unknown) => typeof item === "string"),
+    }),
+  );
+  if (validation !== "ok") return new Response(validation, { status: 400 });
   if (path === "/v1/moderations") {
-    const items = Array.isArray(data.input) ? data.input : [data.input];
-    if (!items.length || items.length > 128 || items.some((v: unknown) => typeof v !== "string"))
-      return new Response("Expected text", { status: 400 });
     const results = [];
     for (const text of items) {
       const { layers, ...d } = await check({ text, direction: "request", route: path });

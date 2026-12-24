@@ -1,0 +1,61 @@
+export function resource(path: string, base: string): boolean {
+    return path === base || path.startsWith(`${base}/`);
+}
+
+export function segment(path: string, prefix: string, suffix: string): boolean {
+    if (!path.startsWith(prefix) || !path.endsWith(suffix)) return false;
+    const id = path.stripPrefix(prefix);
+    const key = id.stripSuffix(suffix);
+    return key !== id && key !== "" && !key.includes("/");
+}
+
+export function fast(path: string, method: string): boolean {
+    const auth = ["/.well-known/openid-configuration", "/.well-known/jwks.json", "/authorize", "/token", "/userinfo", "/introspect", "/revoke", "/logout"];
+    if (resource(path, "/auth") || auth.includes(path)) return true;
+    const read = method === "GET" || method === "HEAD" || method === "OPTIONS";
+    if (resource(path, "/api/trust") || resource(path, "/api/config")) {
+        return read || method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
+    }
+    if (method === "POST") {
+        return path === "/api/nodes/register" || segment(path, "/api/nodes/", "/claim");
+    }
+    if (!read) return false;
+    const publicPaths = ["/", "/api/health", "/api/status", "/api/capabilities", "/api/events"];
+    if (publicPaths.includes(path) || segment(path, "/api/browser/sessions/", "/stream")) return true;
+    if (path.startsWith("/api/")) return false;
+    const assets = [".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".otf"];
+    for (const ext of assets) {
+        if (path.endsWith(ext)) return true;
+    }
+    return false;
+}
+
+export function route(path: string, method: string): string {
+    if (method === "GET") {
+        if (path === "/health") return "health";
+        if (path === "/v1/bundles/status") return "status";
+        if (path === "/v1/policy") return "policy";
+        if (path === "/.well-known/core-safety-keys.json") return "keys";
+    }
+    if (method === "POST" && (path === "/v1/moderate" || path === "/v1/moderations" || path === "/v1/evaluate")) return "moderate";
+    if (path.startsWith("/openai/v1/")) return "openai";
+    if (path.startsWith("/anthropic/v1/")) return "anthropic";
+    return fast(path, method) ? "fast" : "core";
+}
+
+export function payload(kind: string): string {
+    if (kind === "health") return "{\"ok\":true}";
+    return "{\"hash_index\":{\"loaded\":false,\"version\":null,\"last_verified_at\":null,\"source\":null,\"provider\":null,\"hash_count\":0},\"rulepack\":{\"loaded\":false,\"version\":null,\"last_verified_at\":null,\"source\":null,\"rule_count\":0,\"helpline_count\":0},\"offline_ready\":false}";
+}
+
+export interface Body {
+    object: boolean;
+    count: u32;
+    strings: boolean;
+}
+
+export function validate(path: string, body: Body): string {
+    if (!body.object) return "Invalid input";
+    if (path === "/v1/moderations" && (!body.strings || body.count < 1 || body.count > 128)) return "Expected text";
+    return "ok";
+}

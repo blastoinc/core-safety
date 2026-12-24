@@ -1,4 +1,5 @@
 import defaults from "../../../policies/default-policy.json" with { type: "json" };
+import { runBlasto } from "../../blasto-runtime.js";
 import { compile, fresh, type Rulepack } from "../bundles/index.js";
 import { backend } from "../classifier/index.js";
 import { type Judge, vote } from "../judge/runtime-judge.js";
@@ -92,59 +93,66 @@ export function engine(o: Options = {}) {
           layers.classifier = await deadline(model.classify(i), o.timeout ?? 10000);
       } catch {
         layers.failed = true;
-        if (o.failMode !== "open") {
-          (o.audit ?? console.info)({
-            decision_id,
-            timestamp: new Date().toISOString(),
-            route: input.route ?? "native",
-            direction: input.direction,
-            caller: input.caller ?? "human",
-            backend: model.name,
-            layers,
-            mode,
-            decision: "unavailable",
-            latency_ms: performance.now() - start,
-          });
-          throw Error("Safety unavailable");
-        }
       }
       const hits = [...layers.rules, ...layers.classifier].filter((h) => h.category !== "S8");
-      if (o.judges?.length && hits.length && hits.every((h) => h.review && h.category !== "S1"))
+      if (
+        (!layers.failed || o.failMode === "open") &&
+        o.judges?.length &&
+        hits.length &&
+        hits.every((h) => h.review && h.category !== "S1")
+      )
         layers.judge = await vote(o.judges, i, hits, o.judgeTimeout);
     }
     const cleared =
       layers.judge.length > 0 && layers.judge.every((h) => h.category === "S8" && !h.review);
-    const hits = (cleared ? [] : [...layers.rules, ...layers.classifier, ...layers.judge]).filter(
+    const hits = [...layers.rules, ...layers.classifier, ...layers.judge].filter(
       (h) => h.category !== "S8",
     );
-    const categories: Category[] = [...new Set(hits.map((h) => h.category))].sort();
-    const category =
-      hits
-        .filter((h) => !h.review || h.category === "S1")
-        .map((h) => h.category)
-        .sort()[0] ??
-      categories[0] ??
-      "S8";
-    const review = category !== "S1" && hits.length > 0 && hits.every((h) => h.review);
-    const proposed =
-      category === "S8"
-        ? "allow"
-        : review
-          ? "review"
-          : category === "S4"
-            ? "safe_response"
-            : "block";
-    const decision =
-      category !== "S1" && mode === "shadow" && proposed !== "allow"
-        ? "shadow_log"
-        : review && o.borderlineAction !== "review"
-          ? "allow"
-          : proposed;
+    const categories: Category[] = cleared ? [] : [...new Set(hits.map((h) => h.category))].sort();
+    const {
+      category,
+      severity,
+      proposed,
+      decision,
+    }: {
+      category: Category;
+      severity: string;
+      proposed: string;
+      decision: string;
+    } = JSON.parse(
+      runBlasto(
+        "combine",
+        JSON.stringify({
+          mode,
+          failMode: o.failMode ?? defaults.failMode,
+          failed: layers.failed ?? false,
+          borderline: o.borderlineAction ?? defaults.borderlineAction,
+          firm: hits.filter((h) => !h.review).map((h) => h.category),
+          reviews: hits.filter((h) => h.review).map((h) => h.category),
+          cleared,
+        }),
+      ),
+    );
+    if (decision === "unavailable") {
+      (o.audit ?? console.info)({
+        decision_id,
+        timestamp: new Date().toISOString(),
+        route: input.route ?? "native",
+        direction: input.direction,
+        caller: input.caller ?? "human",
+        backend: model.name,
+        layers,
+        mode,
+        decision: "unavailable",
+        latency_ms: performance.now() - start,
+      });
+      throw Error("Safety unavailable");
+    }
     const allowed = decision === "allow" || decision === "shadow_log";
     const reason =
       proposed === "allow"
         ? "Allowed"
-        : review
+        : proposed === "review"
           ? "Safety review requested"
           : `Restricted content: ${defaults.categories[category].description}`;
     const result = {
@@ -155,8 +163,7 @@ export function engine(o: Options = {}) {
       reason,
       category,
       categories,
-      severity:
-        category === "S8" ? "low" : review ? "medium" : category <= "S4" ? "critical" : "high",
+      severity,
       safe_response: category === "S4" ? help : undefined,
     };
     const audit = o.audit ?? console.info;

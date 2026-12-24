@@ -1,0 +1,31 @@
+{
+  "blastospec": "1.0",
+  "name": "core-safety",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "runtime": ["node", "cloudflare-workers"],
+  "http": {
+    "GET": ["/health", "/v1/bundles/status", "/v1/policy", "/.well-known/core-safety-keys.json"],
+    "POST": ["/v1/moderate", "/v1/moderations", "/v1/evaluate", "/openai/v1/chat/completions", "/openai/v1/completions", "/openai/v1/responses", "/openai/v1/embeddings", "/anthropic/v1/messages"],
+    "core": {
+      "routes": "/*",
+      "attestation": "X-Core-Safety-Attestation",
+      "blocked": {"status":403,"code":"safety_blocked"},
+      "controlPlaneFastPath": {
+        "routes": ["/api/trust", "/api/trust/*", "/api/config", "/api/config/*"],
+        "methods": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"],
+        "attestation": {"screened": false, "path_type": "fast"}
+      }
+    }
+  },
+  "screening": {
+    "skipClassifierWhen": "Screened text is empty or contains only whitespace, punctuation or JSON delimiters.",
+    "preserveChecks": ["prefilters", "rules", "configuredHashes"]
+  },
+  "policy": "policies/default-policy.json",
+  "defaultMode": "enforce",
+  "blastoCore": {"frontDoor": "always_on", "mode": "enforce"},
+  "thirdParty": {"adoption": "optional", "evaluationOnly": "CORE_SAFETY_MODE=shadow"},
+  "decisions": ["allow", "review", "block", "safe_response", "shadow_log"],
+  "invariants": {"S1": "always_block", "training": false}
+}

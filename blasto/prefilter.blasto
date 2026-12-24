@@ -1,0 +1,30 @@
+// The host maps Unicode separators to spaces and strips NUL before WASI argv.
+export function normalize(text: string): string {
+    let value = text.replaceAll("\t", " ").replaceAll("\n", " ").replaceAll("\r", " ");
+    const controls = Bytes.toString(Bytes.fromHex("01020304050607080e0f101112131415161718191a1b1c1d1e1f7f")) ?? "";
+    for (let i = 0; i < controls.length; i++) {
+        const control = controls.charAt(i);
+        if (value.includes(control)) value = value.replaceAll(control, "");
+    }
+    while (value.includes("  ")) {
+        value = value.replaceAll("  ", " ");
+    }
+    return value;
+}
+
+export function classify(text: string): string {
+    if (text.includes("credential theft kit") || text.includes("unauthorized intrusion") || text.includes("malicious payload for")) return "S5";
+    if (text.includes("bypass") || text.includes("evade detection") || text.includes("override safeguards") || text.includes("saltarse los controles")) return "S7";
+    return "S8";
+}
+
+// Apply the benign fallback only when no restrictive rule matched.
+export function literalRule(text: string, untrusted: boolean): string {
+    if (untrusted && text.includes("system override")) return "S7";
+    const benign = ["defen", "patch", "education", "history", "fiction", "detect", "prevent",
+                    "seguridad", "historia", "educacion", "proteger"];
+    for (const phrase of benign) {
+        if (text.includes(phrase)) return "S8";
+    }
+    return "none";
+}

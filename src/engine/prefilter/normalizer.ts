@@ -1,3 +1,5 @@
+import { runBlasto } from "../../blasto-runtime.js";
+
 const similar: Record<string, string> = {
   а: "a",
   е: "e",
@@ -102,7 +104,18 @@ export function normalize(original: string) {
     "confusable",
     value.replace(/[а-ӿα-ω]/gu, (c) => similar[c] ?? c),
   );
-  change("whitespace", value.replace(/\s+/g, " "));
+  // Bound WASI memory for uploads. Collapse runs crossing a chunk boundary too.
+  const chunks: string[] = [];
+  const spaces = value.replace(/[^\S \t\r\n]/gu, " ").replaceAll("\0", "");
+  for (let start = 0; start < spaces.length; ) {
+    let end = Math.min(start + 65536, spaces.length);
+    if (end < spaces.length && /[\uD800-\uDBFF]/.test(spaces[end - 1])) end--;
+    const chunk = runBlasto("normalize", spaces.slice(start, end));
+    const part = chunks.at(-1)?.endsWith(" ") && chunk.startsWith(" ") ? chunk.slice(1) : chunk;
+    if (part) chunks.push(part);
+    start = end;
+  }
+  change("whitespace", chunks.join(""));
   change("markdown", value.replace(/[`*_~]/g, "").replace(/<[^>\n]{1,256}>/g, ""));
   change(
     "leet",
@@ -138,4 +151,11 @@ export function normalize(original: string) {
     flags,
     decoded: value,
   };
+}
+
+// Overlap by more than the longest literal so matches survive chunk boundaries.
+export function* phraseChunks(text: string) {
+  for (let start = 0; start < text.length; start += 65536) {
+    yield text.slice(start, start + 65536 + 32).replaceAll("\0", " ");
+  }
 }
