@@ -1,0 +1,169 @@
+import { member, parts, flattenAll, cut, textOf, isText } from "./json.blasto";
+
+// The part of a decision that a caller may see.
+export interface Notice {
+    id: string;
+    category: string;
+    reason: string;
+    support: string;
+}
+
+export function messageOf(d: Notice): string {
+    return JSON.stringify(d.support === "" ? d.reason : d.support);
+}
+
+export function blockedBody(d: Notice): string {
+    const support = d.support === "" ? "" : `,"safe_response":${JSON.stringify(d.support)}`;
+    return `{"ok":false,"api_version":"v1","code":"safety_blocked","error":${JSON.stringify(d.reason)},"category":"${d.category}","decision_id":${JSON.stringify(d.id)}${support}}`;
+}
+
+// Answer in the format the provider's own client expects.
+export function refusalBody(d: Notice, path: string, created: string): string {
+    const id = JSON.stringify(d.id);
+    const text = messageOf(d);
+    if (path.startsWith("/anthropic/")) {
+        return `{"id":${id},"type":"message","role":"assistant","model":"core-safety","content":[{"type":"text","text":${text}}],"stop_reason":"refusal","stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}`;
+    }
+    const chat = path.includes("/chat/");
+    const body = chat ? `"message":{"role":"assistant","content":${text}}` : `"text":${text}`;
+    const choices = `"choices":[{"index":0,"finish_reason":"content_filter",${body}}]`;
+    if (path.endsWith("/responses")) {
+        return `{"id":${id},"object":"response","status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":${text}}]}],${choices}}`;
+    }
+    const kind = chat ? "chat.completion" : "text_completion";
+    return `{"id":${id},"object":"${kind}","created":${created},"model":"core-safety",${choices}}`;
+}
+
+export function sse(kind: string, data: string): string {
+    return (kind === "" ? "" : `event: ${kind}\n`) + `data: ${data}\n\n`;
+}
+
+// A client that requested streaming expects events even when the request is
+// refused before it reaches the provider.
+export function streamRefusal(d: Notice, path: string, created: string): string {
+    const text = messageOf(d);
+    const id = JSON.stringify(d.id);
+    const body = refusalBody(d, path, created);
+    if (path.startsWith("/anthropic/")) {
+        return sse("message_start", `{"type":"message_start","message":{"id":${id},"type":"message","role":"assistant","model":"core-safety","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}}}`)
+            + sse("content_block_start", "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}")
+            + sse("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":${text}}}`)
+            + sse("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":0}")
+            + sse("message_delta", "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":0}}")
+            + sse("message_stop", "{\"type\":\"message_stop\"}");
+    }
+    const done = "data: [DONE]\n\n";
+    if (path.endsWith("/responses")) return sse("response.incomplete", `{"type":"response.incomplete","response":${body}}`) + done;
+    if (!path.includes("/chat/")) return sse("", body) + done;
+    return sse("", `{"id":${id},"object":"chat.completion.chunk","created":${created},"model":"core-safety","choices":[{"index":0,"delta":{"role":"assistant","content":${text}},"finish_reason":"content_filter"}]}`) + done;
+}
+
+// End a reply that was already streaming when a check failed.
+export function streamStop(d: Notice, path: string, created: string): string {
+    const text = messageOf(d);
+    if (path.startsWith("/anthropic/")) {
+        return sse("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":${text}}}`)
+            + sse("message_delta", "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}")
+            + sse("message_stop", "{\"type\":\"message_stop\"}");
+    }
+    const done = "data: [DONE]\n\n";
+    if (path.endsWith("/responses")) return sse("response.incomplete", `{"type":"response.incomplete","response":${refusalBody(d, path, created)}}`) + done;
+    return sse("", `{"id":${JSON.stringify(d.id)},"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":${text}},"text":${text},"finish_reason":"content_filter"}]}`) + done;
+}
+
+// Write a refusal. "http" gives a 403, "stream" and "stop" give events.
+export function refusal(style: string, d: Notice, path: string, created: string): string {
+    let status = 200;
+    let kind = "application/json";
+    let body = "";
+    if (style === "http") {
+        status = 403;
+        body = blockedBody(d);
+    } else if (style === "stream" || style === "stop") {
+        kind = "text/event-stream";
+        body = style === "stop" ? streamStop(d, path, created) : streamRefusal(d, path, created);
+    } else {
+        body = refusalBody(d, path, created);
+    }
+    return `{"status":${status},"type":"${kind}","body":${JSON.stringify(body)}}`;
+}
+
+// Join the data lines of one server-sent event. A client also ends a line at a
+// single carriage return, so text after one is not part of a comment.
+export function eventData(record: string): string {
+    let out = "";
+    let first = true;
+    let rest = record.replaceAll("\r\n", "\n").replaceAll("\r", "\n") + "\n";
+    while (rest !== "") {
+        const end = i64(rest.indexOf("\n") ?? 0);
+        const line = rest.slice(0, end);
+        if (line.startsWith("data:")) {
+            out += (first ? "" : "\n") + line.stripPrefix("data:").trimStart();
+            first = false;
+        }
+        rest = rest.slice(end + 1, i64(rest.length));
+    }
+    return out;
+}
+
+// Get the new text from one choice: content, tool arguments, or all of it.
+export function choiceText(choice: string): string {
+    const delta = member(choice, "delta");
+    if (delta === "") {
+        const text = member(choice, "text");
+        return flattenAll(text === "" ? choice : text);
+    }
+    const content = member(delta, "content");
+    if (content !== "") return flattenAll(content);
+    const calls = member(delta, "tool_calls");
+    if (calls === "") return flattenAll(delta);
+    let out = "";
+    const list = parts(calls);
+    for (const call of list.all) {
+        out += flattenAll(member(member(call, "function"), "arguments"));
+    }
+    return out;
+}
+
+// Read one event and append its text to the last 4,096 characters, so a phrase
+// split across events is still found. "doc" is "" when the data is not JSON.
+export function streamWindow(window: string, data: string, doc: string): string {
+    let piece = "";
+    if (doc === "" || doc === "null") {
+        piece = data;
+    } else {
+        const choices = member(doc, "choices");
+        const delta = member(doc, "delta");
+        if (choices !== "") {
+            const list = parts(choices);
+            let first = true;
+            for (const choice of list.all) {
+                piece += (first ? "" : " ") + choiceText(choice);
+                first = false;
+            }
+            if (!choices.startsWith("[")) piece = data;
+        } else if (delta !== "") {
+            const text = member(delta, "text");
+            const json = member(delta, "partial_json");
+            piece = flattenAll(text !== "" ? text : (json !== "" ? json : delta));
+        } else {
+            piece = flattenAll(doc);
+        }
+    }
+    const text = window + piece;
+    return `{"text":${JSON.stringify(text)},"window":${JSON.stringify(text.slice(-4096, i64(text.length)))}}`;
+}
+
+// The marker that ends a stream holds no text to check.
+export function eventText(record: string): string {
+    const data = eventData(record);
+    return data === "[DONE]" ? "" : data;
+}
+
+// Prepare one event for a check. After a tool call starts, the rest of the
+// stream counts as tool content.
+export function streamStep(window: string, data: string, doc: string, tool: boolean, traits: string[]): string {
+    const active = tool || traits.includes("tool") || traits.includes("partial");
+    const next = streamWindow(window, data, doc);
+    return next.stripSuffix("}") + `,"tool":${active},"direction":"${active ? "tool" : "response"}"}`;
+}

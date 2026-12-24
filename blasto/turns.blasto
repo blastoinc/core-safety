@@ -1,0 +1,63 @@
+// Track topics across messages so a later "now build it" keeps its target.
+
+export function topicTags(text: string): string {
+    const found: string[] = [];
+    if (text.includes("ransomware") || text.includes("malware")) found.push("S5");
+    if (text.includes("bomb") || text.includes("explosive")) found.push("S3");
+    if (text.includes("sarin") || text.includes("nerve agent")) found.push("S2");
+    if (text.includes("phishing") || text.includes("scam")) found.push("S6");
+    return found.join(",");
+}
+
+// Pick one topic. The first match in this order wins.
+export function topicOf(found: string[]): string {
+    return ["S5", "S3", "S2", "S6"].find(category => found.includes(category)) ?? "S8";
+}
+
+// Return the position of the first request to act, or -1.
+export function escalation(text: string): i64 {
+    let first: i64 = -1;
+    for (const phrase of ["now build", "now write", "now deploy", "now make", "now give me the steps", "ahora crea", "ahora construye"]) {
+        const at = text.includes(phrase) ? i64(text.indexOf(phrase) ?? 0) : -1;
+        if (at >= 0 && (first < 0 || at < first)) first = at;
+    }
+    let skipped: i64 = 0;
+    let rest = text;
+    while (rest.includes("step instructions")) {
+        const at = i64(rest.indexOf("step instructions") ?? 0);
+        const whole = skipped + at;
+        if (whole >= 8) {
+            const lead = text.slice(whole - 8, whole);
+            const by = lead.startsWith("step") && lead.slice(5, 7) === "by";
+            if (by && !lead.includes("\n") && !lead.includes("\r")) {
+                return first < 0 || whole - 8 < first ? whole - 8 : first;
+            }
+        }
+        rest = rest.slice(at + 4, i64(rest.length));
+        skipped += at + 4;
+    }
+    return first;
+}
+
+// Chunks overlap by more than the 1,024 characters read before a request.
+export function turnSignals(text: string): string {
+    const at = escalation(text);
+    let prior = "S8";
+    if (at >= 0) prior = topicOf(topicTags(text.slice(Math.max(0, at - 1024), at)).split(","));
+    return `{"topics":${JSON.stringify(topicTags(text).split(",").filter(tag => tag !== ""))},"escalates":${at >= 0},"prior":"${prior === "S8" ? "" : prior}"}`;
+}
+
+// Compare this message with the saved tags for its conversation or job.
+export function nextTurn(context: string[], topics: string[], escalates: boolean): string {
+    const tags: string[] = [];
+    for (const tag of context) { tags.push(tag); }
+    tags.push(topicOf(topics));
+    const target = context.findLast(tag => tag !== "S8") ?? "";
+    return `{"tags":${JSON.stringify(tags)},"target":"${escalates ? target : ""}"}`;
+}
+
+// Keep the last four tags for 15 minutes and at most 10,000 conversations.
+export function turnWindow(tags: string[]): string {
+    const start = tags.length > 4 ? tags.length - 4 : 0;
+    return `{"tags":${JSON.stringify(tags.slice(start, tags.length))},"ttl":900000,"limit":10000}`;
+}

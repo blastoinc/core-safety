@@ -14,4 +14,6 @@ Consulte la [instalación local sin conexión](deployment-local.md) y la [gesti�
 
 El repositorio incluye el módulo compilado `generated/blasto/program.wasm`. Después de instalar las dependencias, ejecute `npm test`. Para probar el Worker localmente, ejecute `npx wrangler dev --local --var CORE_SAFETY_LAYER2_BACKEND:heuristic-local`. En otra terminal, ejecute `curl localhost:8787/health`.
 
+Las reglas y las decisiones se encuentran en `blasto/`. TypeScript se encarga de la red, el almacenamiento y las firmas.
+
 Si modifica los archivos de `blasto/`, instale el compilador de Blasto y Rust. Indique la ruta del compilador con `BLASTO_BIN` si es necesario. Ejecute `rustup target add wasm32-wasip1`, `npm run test:blasto`, `npm run build:blasto` y `npm test`. Incluya el módulo actualizado en el mismo cambio.

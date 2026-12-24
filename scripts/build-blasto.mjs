@@ -22,7 +22,7 @@ function checksums() {
   const sources = readdirSync(new URL("blasto/", options.cwd))
     .filter((name) => name.endsWith(".blasto"))
     .sort();
-  return [...sources.map((name) => "blasto/" + name), output]
+  return [...sources.map((name) => `blasto/${name}`), output]
     .map(
       (file) =>
         createHash("sha256")

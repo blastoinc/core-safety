@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { runBlasto } from "../../blasto-runtime.js";
+import { flag, list, yes } from "../../host.js";
 import {
   BundleError,
   type Envelope,
@@ -12,6 +14,12 @@ import {
   verifyBundle,
 } from "./index.js";
 
+export interface BundleInfo {
+  loaded: boolean;
+  version: string | null;
+  last_verified_at: string | null;
+  source: string | null;
+}
 type Source = "airgap-import" | "sync";
 type RecordData = { bundle: Envelope; source: Source; last_verified_at: string };
 type Snapshot = Partial<Record<Kind, RecordData>>;
@@ -20,10 +28,13 @@ const checksum = (records: Snapshot) =>
   createHash("sha256").update(JSON.stringify(records)).digest("hex");
 
 export async function readKey(value: string) {
-  const raw = value.trim();
-  const key =
-    raw.startsWith("{") || /^[\w-]{43}$/.test(raw) ? raw : (await readFile(raw, "utf8")).trim();
-  return publicKey(key.startsWith("{") ? JSON.parse(key) : key);
+  let key = value.trim(),
+    kind = runBlasto("key-source", key);
+  if (kind === "file") {
+    key = (await readFile(key, "utf8")).trim();
+    kind = runBlasto("key-source", key);
+  }
+  return publicKey(kind === "jwk" ? JSON.parse(key) : key);
 }
 async function read(
   dir: string,
@@ -38,13 +49,10 @@ async function read(
   };
   if (!Object.keys(records).length || checksum(records) !== integrity)
     throw new BundleError("Damaged bundle store");
-  for (const [kind, record] of Object.entries(records)) {
-    if (
-      (kind !== "hash-index" && kind !== "rulepack") ||
-      !["sync", "airgap-import"].includes(record.source)
-    )
-      throw new BundleError("Invalid bundle metadata");
-    timestamp(record.last_verified_at);
+  for (const [name, record] of Object.entries(records)) {
+    const kind = name as Kind;
+    const problem = runBlasto("record", list([kind, record.source, record.last_verified_at]));
+    if (problem) throw new BundleError(problem);
     try {
       await verifyBundle(record.bundle, kind, key);
     } catch (error) {
@@ -54,37 +62,37 @@ async function read(
   return records;
 }
 function active(records: Snapshot) {
-  const hash = records["hash-index"],
-    rules = records.rulepack;
-  const h = hash?.bundle.payload,
-    r = rules?.bundle.payload;
-  const info = (record?: RecordData) => ({
-    loaded: !!record,
-    version: record?.bundle.payload.version ?? null,
-    last_verified_at: record?.last_verified_at ?? null,
-    source: record?.source ?? null,
-  });
+  const h = records["hash-index"]?.bundle.payload,
+    r = records.rulepack?.bundle.payload;
   const index = h?.kind === "hash-index" ? h : undefined;
   const rulepack = r?.kind === "rulepack" ? r : undefined;
-  const expires = Math.min(
-    ...[index, rulepack].map((p) => (p?.expires_at ? timestamp(p.expires_at) : Infinity)),
+  const status = <T>(kind: Kind, provider = "", items = 0, lines = 0) => {
+    const record = records[kind];
+    const { version = "" } = record?.bundle.payload ?? {};
+    const info = [version, record?.last_verified_at ?? "", record?.source ?? "", provider];
+    return JSON.parse(runBlasto("bundle-status", kind, list([...info, items, lines]))) as T;
+  };
+  const expiries = [index, rulepack].flatMap((p) =>
+    p?.expires_at ? [timestamp(p.expires_at)] : [],
   );
   return {
     hash: index ? new LocalHashIndex(index) : undefined,
     rulepack,
     bundleStatus: {
-      hash_index: {
-        ...info(hash),
-        provider: index?.provider ?? null,
-        hash_count: index?.entries.length ?? 0,
-      },
-      rulepack: {
-        ...info(rules),
-        rule_count: rulepack?.rules.length ?? 0,
-        helpline_count: Object.keys(rulepack?.helplines ?? {}).length,
-      },
+      hash_index: status<BundleInfo & { provider: string | null; hash_count: number }>(
+        "hash-index",
+        index?.provider,
+        index?.entries.length,
+      ),
+      rulepack: status<BundleInfo & { rule_count: number; helpline_count: number }>(
+        "rulepack",
+        "",
+        rulepack?.rules.length,
+        Object.keys(rulepack?.helplines ?? {}).length,
+      ),
       get offline_ready() {
-        return !!index && !!rulepack && Date.now() < expires;
+        const until = expiries.length ? Math.min(...expiries) : "";
+        return yes(runBlasto("offline", list([flag(index), flag(rulepack), until, Date.now()])));
       },
     },
   };
@@ -110,11 +118,11 @@ export async function install(
   for (const kind of ["hash-index", "rulepack"] as const) {
     if (!(kind in updates)) continue;
     const bundle = await verifyBundle(updates[kind], kind, trust);
-    if (bundle.payload.kind === "hash-index" && provider && bundle.payload.provider !== provider)
-      throw new BundleError("Unexpected provider");
-    const old = records[kind];
-    if (old && timestamp(old.bundle.payload.issued_at) > timestamp(bundle.payload.issued_at))
-      throw new BundleError("Older bundle");
+    const p = bundle.payload;
+    const [expected, actual] = p.kind === "hash-index" ? [provider ?? "", p.provider] : ["", ""];
+    const stored = records[kind]?.bundle.payload.issued_at ?? "";
+    const problem = runBlasto("install", list([expected, actual, stored, p.issued_at]));
+    if (problem) throw new BundleError(problem);
     records[kind] = { bundle, source, last_verified_at: new Date().toISOString() };
   }
   const temp = join(dir, randomUUID());
