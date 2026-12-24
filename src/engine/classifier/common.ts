@@ -2,7 +2,6 @@ import { runBlasto } from "../../blasto-runtime.js";
 import { items, json, limits, list, traits } from "../../host.js";
 import type { Hit, SafetyClassifierBackend } from "../types.js";
 
-export type { SafetyClassifierBackend } from "../types.js";
 export interface Endpoint {
   url: string;
   model?: string;

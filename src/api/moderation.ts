@@ -37,7 +37,6 @@ export function refused(d: Notice, style: "http" | "json" | "stream", path = "")
   if (style === "stream") headers.set("cache-control", "no-store");
   return new Response(body, { status, headers });
 }
-export const blocked = (d: Notice) => refused(d, "http");
 export async function moderate(path: string, raw: string, check: ReturnType<typeof engine>) {
   let data: Record<string, unknown> = {},
     facts = "";

@@ -57,22 +57,32 @@ it("keeps control characters as word separators so S1 matches like main", async 
 });
 
 it("resolves severity, failures, and locked votes in the compiled module", () => {
-  const decide = (options: object) =>
+  const descriptions = JSON.stringify(["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"]);
+  const decide = (options: {
+    mode?: string;
+    failMode?: string;
+    failed?: boolean;
+    borderline?: string;
+    firm?: string[];
+    reviews?: string[];
+    cleared?: boolean;
+  }) =>
     JSON.parse(
       runBlasto(
         "combine",
         JSON.stringify({
-          mode: "enforce",
-          failMode: "closed",
-          failed: false,
-          borderline: "allow_and_log",
-          firm: [],
-          reviews: [],
-          cleared: false,
-          ...options,
+          mode: options.mode ?? "enforce",
+          failMode: options.failMode ?? "closed",
+          failed: options.failed ?? false,
+          borderline: options.borderline ?? "allow_and_log",
+          rules: (options.firm ?? []).map((category) => ({ category, review: false })),
+          classifier: (options.reviews ?? []).map((category) => ({ category, review: true })),
+          judge: options.cleared ? [{ category: "S8", review: false }] : [],
         }),
+        descriptions,
       ),
     );
+  expect(() => runBlasto("combine", JSON.stringify({ firm: [], reviews: [] }))).toThrow();
   expect(decide({ failed: true, mode: "shadow" }).decision).toBe("unavailable");
   expect(decide({ failed: true, failMode: "open" }).decision).toBe("allow");
   expect(decide({ firm: ["S5"], borderline: "redact" }).decision).toBe("redact");
