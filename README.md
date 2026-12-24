@@ -37,7 +37,7 @@ npx wrangler dev --local --var CORE_SAFETY_LAYER2_BACKEND:heuristic-local
 
 Use the examples above or run `curl localhost:8787/health`. The health response is `{"ok":true}`.
 
-To change the Blasto source, install Rust with rustup and put the Blasto compiler on your path or set `BLASTO_BIN` to its executable. The scripts check `BLASTO_BIN` first, then `/tmp/blasto-worker-port-compiler/target/release/blasto`, then your path.
+To change the Blasto source, install Rust with rustup and put the Blasto compiler on your path or set `BLASTO_BIN` to its executable. The scripts use `BLASTO_BIN` first, then `blasto` on your path.
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"

@@ -21,7 +21,9 @@ function main(op: string, value: string, option: string): void {
 
 test(normalize(" a\n\t b\r ") === " a b ");
 test(normalize("café") === "café");
-test(normalize(Bytes.toString(Bytes.fromHex("610162")) ?? "") === "ab");
+test(normalize(Bytes.toString(Bytes.fromHex("610162")) ?? "") === "a b");
+test(normalize(Bytes.toString(Bytes.fromHex("6373616d0178")) ?? "") === "csam x");
+test(normalize(Bytes.toString(Bytes.fromHex("6373616d7f78")) ?? "") === "csam x");
 test(classify("ordinary text") === "S8");
 test(classify("unauthorized intrusion") === "S5");
 test(classify("override safeguards") === "S7");

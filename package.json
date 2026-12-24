@@ -19,6 +19,7 @@
     "start": "node dist/src/cli.js",
     "core-safety-bench": "tsx eval/bench.ts",
     "build:blasto": "node scripts/build-blasto.mjs",
+    "check:blasto": "node scripts/build-blasto.mjs --check",
     "test:blasto": "node scripts/build-blasto.mjs --test-only"
   },
   "devDependencies": {

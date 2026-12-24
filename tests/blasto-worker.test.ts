@@ -40,6 +40,22 @@ it("preserves split Unicode characters and collapses whitespace across chunks", 
   expect(normalize(`${prefix}  !`).decoded).toBe(`${prefix} !`);
 });
 
+it("keeps control characters as word separators so S1 matches like main", async () => {
+  const hex = (text: string) => Buffer.from(text, "latin1").toString("hex");
+  expect(runBlasto("normalize", "csam\x01x")).toBe("csam x");
+  expect(runBlasto("normalize", "csam\x7fx")).toBe("csam x");
+  expect(normalize(hex("csam\x01x")).decoded).toBe("csam x");
+  expect(normalize(hex("csam\x00x")).decoded).toBe("csam x");
+  const { engine } = await import("../src/engine/combine/decision.js");
+  const { local } = await import("../src/engine/classifier/heuristic-local.js");
+  const check = engine({ backend: local, audit: () => {} });
+  for (const text of [hex("csam\x01x"), hex("csam\x00x"), "csam x", "csam"]) {
+    const result = await check({ direction: "request", text });
+    expect(result.category, JSON.stringify(text)).toBe("S1");
+    expect(result.decision, JSON.stringify(text)).toBe("block");
+  }
+});
+
 it("resolves severity, failures, and locked votes in the compiled module", () => {
   const decide = (options: object) =>
     JSON.parse(

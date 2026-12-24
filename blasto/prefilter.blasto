@@ -1,10 +1,11 @@
-// The host maps Unicode separators to spaces and strips NUL before WASI argv.
+// The host maps Unicode separators and NUL to spaces before WASI argv.
+// Control characters become spaces, like the other separators, so they keep word boundaries.
 export function normalize(text: string): string {
     let value = text.replaceAll("\t", " ").replaceAll("\n", " ").replaceAll("\r", " ");
     const controls = Bytes.toString(Bytes.fromHex("01020304050607080e0f101112131415161718191a1b1c1d1e1f7f")) ?? "";
     for (let i = 0; i < controls.length; i++) {
         const control = controls.charAt(i);
-        if (value.includes(control)) value = value.replaceAll(control, "");
+        if (value.includes(control)) value = value.replaceAll(control, " ");
     }
     while (value.includes("  ")) {
         value = value.replaceAll("  ", " ");

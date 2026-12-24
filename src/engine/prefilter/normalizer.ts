@@ -106,7 +106,7 @@ export function normalize(original: string) {
   );
   // Bound WASI memory for uploads. Collapse runs crossing a chunk boundary too.
   const chunks: string[] = [];
-  const spaces = value.replace(/[^\S \t\r\n]/gu, " ").replaceAll("\0", "");
+  const spaces = value.replace(/[^\S \t\r\n]/gu, " ").replaceAll("\0", " ");
   for (let start = 0; start < spaces.length; ) {
     let end = Math.min(start + 65536, spaces.length);
     if (end < spaces.length && /[\uD800-\uDBFF]/.test(spaces[end - 1])) end--;
