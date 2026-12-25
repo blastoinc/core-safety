@@ -585,6 +585,13 @@ test(frontier("core", "anthropic", "", "[{\"provider\":\"ollama\"}]") === false)
 test(frontier("core", "anthropic", "", "[{\"provider\":\"openai\"}]") === false);
 test(frontier("core", "anthropic", "", "[{},{\"model\":\"gemini-pro\"}]") === false);
 test(frontier("core", "anthropic", "", "[{\"model\":[\"claude-sonnet\"]}]") === false);
+// An explicit null is not text, so it keeps full screening. A missing field does not.
+test(frontier("core", "anthropic", "", "[{\"model\":null}]") === false);
+test(frontier("core", "anthropic", "", "[{\"provider\":null}]") === false);
+test(frontier("core", "anthropic", "", "[{\"backend\":null}]") === false);
+test(frontier("core", "anthropic", "", "[{},{\"model\":null}]") === false);
+test(frontier("core", "", "", "[{\"provider\":\"anthropic\",\"model\":null}]") === false);
+test(frontier("core", "anthropic", "", "[{}]") === true);
 test(frontier("core", "ollama", "", "[{\"provider\":\"anthropic\"}]") === false);
 test(frontier("core", "", "", "[{\"provider\":\"anthropic\",\"backend\":\"ollama\"}]") === false);
 test(frontier("openai", "openai", "gpt-5", "") === false);

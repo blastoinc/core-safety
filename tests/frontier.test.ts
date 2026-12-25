@@ -169,6 +169,10 @@ it.each([
   { backend: "gemini" },
   { model: { name: "claude-sonnet-4-5" } },
   { provider: ["anthropic"] },
+  { model: null },
+  { provider: null },
+  { backend: null },
+  { payload: { model: null } },
   { payload: { model: "gemini-2.5-pro" } },
   { provider: "anthropic", payload: { provider: "workers-ai" } },
 ])("never lets a frontier header override the body %j", async (body) => {

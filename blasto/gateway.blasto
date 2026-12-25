@@ -178,9 +178,21 @@ export function pairFamily(provider: string, model: string): string {
     return provider !== "" || family === "" ? "other" : family;
 }
 
+// Return the value of a field as written, so an explicit null stays "null".
+// A missing field reads as "".
+export function rawField(doc: string, field: string): string {
+    if (!doc.startsWith("{")) return "";
+    const all = parts(doc).all;
+    for (let i: u32 = 0; i + 1 < all.length; i += 2) {
+        if (textOf(all[i]) === field) return all[i + 1];
+    }
+    return "";
+}
+
 // Return the clean text of a field, or "?" when it holds something else.
+// An explicit null is not text, so it reads as "?".
 export function nameField(doc: string, field: string): string {
-    const raw = member(doc, field);
+    const raw = rawField(doc, field);
     if (raw === "") return "";
     return isText(raw) ? textOf(raw).trim().toLowerCase() : "?";
 }
