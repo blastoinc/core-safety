@@ -6,7 +6,7 @@ export interface Input {
   original?: string;
   context?: Category[];
   untrusted?: boolean;
-  classify?: boolean;
+  machine?: boolean;
   caller?: "human" | "bot" | "worker" | "schedule";
   id?: string;
   route?: string;

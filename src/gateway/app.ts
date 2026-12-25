@@ -203,7 +203,7 @@ export function createApp(o: Config = {}) {
         route: plan.route,
         direction: kind,
         caller: plan.caller,
-        classify: !plan.machine,
+        machine: plan.machine,
         untrusted: yes(runBlasto("untrusted", mime, flag(traits(path + raw).has("file")))),
       });
       if (!d.allowed) {

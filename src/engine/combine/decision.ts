@@ -103,6 +103,7 @@ export function engine(o: Options = {}) {
         turn.prior,
         past?.target ?? "",
         flag(hasContent),
+        flag(input.machine),
       ],
       { rules: "list", flags: "list", classify: "flag" },
     );
@@ -126,7 +127,7 @@ export function engine(o: Options = {}) {
       original: input.text,
       context: past?.context,
     };
-    if (triage.classify && input.classify !== false) {
+    if (triage.classify) {
       try {
         layers.classifier = await deadline(model.classify(i), timeout);
       } catch {

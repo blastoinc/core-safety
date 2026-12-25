@@ -61,9 +61,9 @@ describe("rules", () => {
   it("skips the classifier when the host marks worker telemetry", async () => {
     const classify = vi.fn(fixed("S7").classify);
     const check = engine({ audit: () => {}, backend: { name: "fixture", classify } });
-    expect((await check({ ...input, text: "cpu 0.12", classify: false })).allowed).toBe(true);
+    expect((await check({ ...input, text: "cpu 0.12", machine: true })).allowed).toBe(true);
     expect(classify).not.toHaveBeenCalled();
-    expect((await check({ ...input, text: "steal credentials", classify: false })).allowed).toBe(
+    expect((await check({ ...input, text: "steal credentials", machine: true })).allowed).toBe(
       false,
     );
   });

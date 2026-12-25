@@ -76,7 +76,7 @@ function main(op: string, value: string, option: string, @stdin input: string): 
         const a: string[] = JSON.parse(value);
         const found: string[] = JSON.parse(a[0]);
         const flags: string[] = JSON.parse(a[1]);
-        console.log(triage(found, flags, a[2] === "true", a[3], a[4], a[5] === "true"));
+        console.log(triage(found, flags, a[2] === "true", a[3], a[4], a[5] === "true", a[6] === "true"));
     }
     if (op === "turn") {
         const context: string[] = JSON.parse(value);
@@ -433,6 +433,21 @@ test(member(requestPlan("core", "/api/nodes/n/checkpoint", "POST", "", "", "", "
 test(member(requestPlan("core", "/api/nodes/secrets", "GET", "", "", "", "https://example.com", true, true), "machine") === "true");
 test(member(requestPlan("core", "/api/chat", "POST", "", "", "", "https://example.com", true, true), "machine") === "false");
 test(member(requestPlan("core", "/api/nodes/n/heartbeat", "POST", "", "", "", "https://example.com", true, true), "skip") === "false");
+
+function screened(hit: string, matched: boolean, content: boolean, machine: boolean): string {
+    const flags: string[] = [];
+    const rules: string[] = [];
+    if (hit !== "") rules.push(hit);
+    return triage(rules, flags, matched, "", "", content, machine);
+}
+
+test(member(screened("", false, true, false), "classify") === "true");
+test(member(screened("", false, true, true), "classify") === "false");
+test(member(screened("", false, false, true), "classify") === "false");
+test(member(screened("S5", false, true, true), "classify") === "false");
+test(member(screened("S5", false, true, true), "rules") === "[\"S5\"]");
+test(member(screened("", true, true, true), "rules") === "[\"S1\"]");
+test(member(screened("", false, true, false), "rules") === "[]");
 test(untrustedContent("Multipart/Form-Data", false) === true);
 test(untrustedContent("text/plain", false) === false);
 test(streamed("Text/Event-Stream") === true);
