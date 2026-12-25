@@ -1,8 +1,8 @@
 {
   "version": 2,
   "operation": "safety.moderations.v1",
-  "revision": 1,
-  "purpose": "Return the HTTP status for POST /v1/moderations with a JSON input array when screening is available.",
+  "revision": 2,
+  "purpose": "Return the HTTP status for POST /v1/moderations with a JSON input array when screening is available. Moderation calls always screen all inputs under the narrowed S7 policy and never use the Core frontier-model bypass.",
   "inputs": {
     "count": { "min": 0, "max": 4294967295, "unit": "items" },
     "strings": { "min": 0, "max": 1, "unit": "boolean" }
