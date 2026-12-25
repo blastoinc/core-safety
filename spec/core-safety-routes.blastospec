@@ -9,7 +9,49 @@
     "GET": ["/health", "/v1/policy", "/v1/bundles/status", "/.well-known/core-safety-keys.json"],
     "POST": ["/v1/moderate", "/v1/moderations", "/v1/evaluate", "/openai/v1/chat/completions", "/openai/v1/completions", "/openai/v1/responses", "/openai/v1/embeddings", "/anthropic/v1/messages"],
     "proxy": {"openai": "/openai/v1/*", "anthropic": "/anthropic/v1/*"},
-    "core": {"routes": "/*", "attestation": "X-Core-Safety-Attestation", "blocked": {"status":403,"code":"safety_blocked"}}
+    "refusalFormat": {"/anthropic/*": "Anthropic message", "/openai/v1/*": "OpenAI response"},
+    "core": {
+      "routes": "/*",
+      "attestation": "X-Core-Safety-Attestation",
+      "blocked": {"status":403,"code":"safety_blocked"},
+      "screened": {
+        "routes": ["/api/*", "/api/jobs/*"],
+        "except": "Requests on the fast paths below and WebSocket handshakes",
+        "replies": "GET replies under /api/jobs/ are screened unless CORE_SAFETY_EGRESS=false"
+      },
+      "controlPlaneFastPath": {
+        "routes": ["/api/trust", "/api/trust/*", "/api/config", "/api/config/*"],
+        "methods": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]
+      },
+      "signInFastPath": {
+        "routes": ["/auth", "/auth/*", "/.well-known/openid-configuration", "/.well-known/jwks.json", "/authorize", "/token", "/userinfo", "/introspect", "/revoke", "/logout"],
+        "methods": "any"
+      },
+      "nodeFastPath": {
+        "routes": ["/api/nodes/register", "/api/nodes/{id}/claim"],
+        "methods": ["POST"]
+      },
+      "readFastPath": {
+        "routes": ["/", "/api/health", "/api/status", "/api/capabilities", "/api/events", "/api/browser/sessions/{id}/stream"],
+        "assets": "Static asset file extensions outside /api/",
+        "methods": ["GET", "HEAD", "OPTIONS"]
+      },
+      "fastPathAttestation": {"screened": false, "path_type": "fast"},
+      "authenticatedWorkerTelemetry": {
+        "routes": ["/api/nodes/{id}/heartbeat", "/api/nodes/{id}/complete", "/api/nodes/{id}/checkpoint", "/api/nodes/secrets"],
+        "requires": "Authorization",
+        "skipClassifier": true,
+        "preserveChecks": ["prefilters", "rules", "configuredHashes", "S1"],
+        "unauthenticated": "full screening",
+        "overLimit": 413
+      }
+    }
+  },
+  "cli": {
+    "serve": "Start the gateway. This is the default command.",
+    "bundle-status": "Verify the installed bundles and report their status.",
+    "import-bundle": "Install a signed bundle from --file with --kind hash-index or rulepack.",
+    "sync": "Fetch signed bundles over HTTPS from at least one configured feed and install them."
   },
   "policy": "policies/default-policy.json",
   "defaultMode": "enforce",
