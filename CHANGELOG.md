@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased (0.9.0)
+
+Authenticated worker heartbeat, complete, checkpoint and secrets requests skip the model classifier. Rules, hash checks and S1 still run, including on large heartbeat and completion payloads. Requests without Authorization keep full fail-closed screening. Payloads over the byte limit still return 413.
+
 ## Unreleased (0.1.1)
 
 Removed unused TypeScript helpers, an unused taxonomy file and leftover Blasto imports after the conversion. Combine now always settles layer evidence. Decisions, refusals and fail-closed behavior are unchanged.

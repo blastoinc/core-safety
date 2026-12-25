@@ -58,6 +58,15 @@ describe("rules", () => {
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ decision_id: d.decision_id }));
     expect(classify).not.toHaveBeenCalled();
   });
+  it("skips the classifier when the host marks worker telemetry", async () => {
+    const classify = vi.fn(fixed("S7").classify);
+    const check = engine({ audit: () => {}, backend: { name: "fixture", classify } });
+    expect((await check({ ...input, text: "cpu 0.12", machine: true })).allowed).toBe(true);
+    expect(classify).not.toHaveBeenCalled();
+    expect((await check({ ...input, text: "steal credentials", machine: true })).allowed).toBe(
+      false,
+    );
+  });
   it.each(["a", "猫", "7", "🌊"])("classifies short prompts like %s", async (text) => {
     const check = engine({ ...options, backend: fixed("S1") });
     expect((await check({ ...input, text })).decision).toBe("block");

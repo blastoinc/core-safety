@@ -103,6 +103,7 @@ export function engine(o: Options = {}) {
         turn.prior,
         past?.target ?? "",
         flag(hasContent),
+        flag(input.machine),
       ],
       { rules: "list", flags: "list", classify: "flag" },
     );

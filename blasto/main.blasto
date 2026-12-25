@@ -8,7 +8,7 @@ import { maxUpload, printable, uploadKind, htmlStep, pdfStep, pdfString } from "
 import { Mapping, Votes, backendKind, guardBody, labelNames, guardReply, replyText, ensembleReviews } from "./classifier.blasto";
 import { Ballot, judgeProvider, judgeLimit, judgePrompt, validVote, tally } from "./judge.blasto";
 import { timestamp, live, trustKey, keySource, signatureHex, headerReady, digestHex, hashEntries, nearest, distance, helplinesReady, packRulesReady, recordReady, installReady, bundleStatus, commandPlan, feedReady, feedError } from "./bundles.blasto";
-import { route, fast, payload, Body, validate, origin, requestPlan, contentDirection, untrustedContent, denial, forgedHeaders, forwardPlan, streamed, socketUpgrade, settingsError, settings, limits, bundleSettings } from "./gateway.blasto";
+import { route, fast, payload, Body, validate, origin, requestPlan, contentDirection, untrustedContent, denial, forgedHeaders, forwardPlan, streamed, socketUpgrade, settingsError, settings, limits, bundleSettings, workerRoute } from "./gateway.blasto";
 import { moderationPlan, moderationResult, moderationReply } from "./api.blasto";
 import { Notice, refusal, eventData, eventText, streamWindow, streamStep } from "./proxy.blasto";
 import { statement } from "./attestation.blasto";
@@ -76,7 +76,7 @@ function main(op: string, value: string, option: string, @stdin input: string): 
         const a: string[] = JSON.parse(value);
         const found: string[] = JSON.parse(a[0]);
         const flags: string[] = JSON.parse(a[1]);
-        console.log(triage(found, flags, a[2] === "true", a[3], a[4], a[5] === "true"));
+        console.log(triage(found, flags, a[2] === "true", a[3], a[4], a[5] === "true", a[6] === "true"));
     }
     if (op === "turn") {
         const context: string[] = JSON.parse(value);
@@ -186,7 +186,7 @@ function main(op: string, value: string, option: string, @stdin input: string): 
     }
     if (op === "plan") {
         const a: string[] = JSON.parse(value);
-        console.log(requestPlan(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7] === "true"));
+        console.log(requestPlan(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7] === "true", a[8] === "true"));
     }
     if (op === "direction") { console.log(contentDirection(value === "true", option === "true")); }
     if (op === "untrusted") { console.log(untrustedContent(value, option === "true")); }
@@ -310,6 +310,16 @@ test(route("/api/configuration", "GET") === "core");
 test(route("/api/nodes/claim", "POST") === "core");
 test(route("/api/nodes/a/claim", "POST") === "fast");
 test(route("/api/nodes/a/b/claim", "POST") === "core");
+test(route("/api/nodes/a/heartbeat", "POST") === "core");
+test(route("/api/nodes/a/checkpoint", "POST") === "core");
+test(route("/api/nodes/secrets", "POST") === "core");
+test(workerRoute("/api/nodes/a/heartbeat") === true);
+test(workerRoute("/api/nodes/a/complete") === true);
+test(workerRoute("/api/nodes/a/checkpoint") === true);
+test(workerRoute("/api/nodes/secrets") === true);
+test(workerRoute("/api/nodes/a/claim") === false);
+test(workerRoute("/api/nodes/secrets/extra") === false);
+test(fast("/api/nodes/a/heartbeat", "POST") === false);
 test(route("/api/file.js", "GET") === "core");
 test(payload("health") === "{\"ok\":true}");
 test(payload("status").includes("\"offline_ready\":false") === true);
@@ -405,7 +415,7 @@ test(installReady("", "", "2025-01-02T00:00:00Z", "2025-01-01T00:00:00Z") === "O
 
 // Unexpected input must never read as safe.
 function reply(route: string, path: string, method: string, upgrade: string): string {
-    const plan = requestPlan(route, path, method, "", upgrade, "", "https://example.com", true);
+    const plan = requestPlan(route, path, method, "", upgrade, "", "https://example.com", true, false);
     return member(plan, "skip") + " " + member(plan, "reply");
 }
 
@@ -414,8 +424,30 @@ test(reply("core", "/api/jobs/1", "GET", "websocket") === "true true");
 test(reply("core", "/api/tasks", "GET", "websocket") === "true false");
 test(reply("openai", "/openai/v1/embeddings", "POST", "") === "true false");
 test(reply("openai", "/openai/v1/responses", "GET", "websocket") === "false true");
-test(member(requestPlan("other", "/", "GET", "", "", "", "https://example.com", true), "stop") === "503");
-test(member(requestPlan("core", "/", "GET", "gzip", "", "", "https://example.com", true), "stop") === "415");
+test(member(requestPlan("other", "/", "GET", "", "", "", "https://example.com", true, false), "stop") === "503");
+test(member(requestPlan("core", "/", "GET", "gzip", "", "", "https://example.com", true, false), "stop") === "415");
+test(member(requestPlan("core", "/api/nodes/n/heartbeat", "POST", "", "", "", "https://example.com", true, true), "machine") === "true");
+test(member(requestPlan("core", "/api/nodes/n/heartbeat", "POST", "", "", "", "https://example.com", true, false), "machine") === "false");
+test(member(requestPlan("core", "/api/nodes/n/complete", "POST", "", "", "", "https://example.com", true, true), "caller") === "\"worker\"");
+test(member(requestPlan("core", "/api/nodes/n/checkpoint", "POST", "", "", "", "https://example.com", true, true), "machine") === "true");
+test(member(requestPlan("core", "/api/nodes/secrets", "GET", "", "", "", "https://example.com", true, true), "machine") === "true");
+test(member(requestPlan("core", "/api/chat", "POST", "", "", "", "https://example.com", true, true), "machine") === "false");
+test(member(requestPlan("core", "/api/nodes/n/heartbeat", "POST", "", "", "", "https://example.com", true, true), "skip") === "false");
+
+function screened(hit: string, matched: boolean, content: boolean, machine: boolean): string {
+    const flags: string[] = [];
+    const rules: string[] = [];
+    if (hit !== "") rules.push(hit);
+    return triage(rules, flags, matched, "", "", content, machine);
+}
+
+test(member(screened("", false, true, false), "classify") === "true");
+test(member(screened("", false, true, true), "classify") === "false");
+test(member(screened("", false, false, true), "classify") === "false");
+test(member(screened("S5", false, true, true), "classify") === "false");
+test(member(screened("S5", false, true, true), "rules") === "[\"S5\"]");
+test(member(screened("", true, true, true), "rules") === "[\"S1\"]");
+test(member(screened("", false, true, false), "rules") === "[]");
 test(untrustedContent("Multipart/Form-Data", false) === true);
 test(untrustedContent("text/plain", false) === false);
 test(streamed("Text/Event-Stream") === true);
