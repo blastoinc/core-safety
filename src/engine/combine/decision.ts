@@ -126,7 +126,7 @@ export function engine(o: Options = {}) {
       original: input.text,
       context: past?.context,
     };
-    if (triage.classify) {
+    if (triage.classify && input.classify !== false) {
       try {
         layers.classifier = await deadline(model.classify(i), timeout);
       } catch {

@@ -15,6 +15,14 @@
         "routes": ["/api/trust", "/api/trust/*", "/api/config", "/api/config/*"],
         "methods": ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"],
         "attestation": {"screened": false, "path_type": "fast"}
+      },
+      "authenticatedWorkerTelemetry": {
+        "routes": ["/api/nodes/{id}/heartbeat", "/api/nodes/{id}/complete", "/api/nodes/{id}/checkpoint", "/api/nodes/secrets"],
+        "requires": "Authorization",
+        "skipClassifier": true,
+        "preserveChecks": ["prefilters", "rules", "configuredHashes", "S1"],
+        "unauthenticated": "full screening",
+        "overLimit": 413
       }
     }
   },

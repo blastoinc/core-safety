@@ -8,4 +8,6 @@ The gateway screens chat, tasks, job append and answer, schedules, help, bots, a
 
 GET /api/jobs/{id} replies are screened by default, even when the request has an upgrade header. Node heartbeat and completion reports are checked on receipt. Supply `killSwitch: async decisionId => ...` to react to blocked reports. A report may arrive after execution. Screen the tool before invocation too.
 
+Authenticated worker requests to `/api/nodes/{id}/heartbeat`, `/api/nodes/{id}/complete`, `/api/nodes/{id}/checkpoint` and `/api/nodes/secrets` skip the model classifier. Rules, hash checks and S1 still apply, including on large heartbeat and completion payloads. Requests without an Authorization header keep the full fail-closed check. Payloads over the byte limit return 413.
+
 A denial returns HTTP 403 with `ok: false`, `api_version: "v1"`, `code: "safety_blocked"`, error, category and decision_id. Show safe_response when present. Retry service failures (503) with backoff. Never route around the gateway.

@@ -66,6 +66,7 @@ interface Plan {
   upgrade: boolean;
   http: boolean;
   report: boolean;
+  machine: boolean;
   caller: Input["caller"];
   route: string;
   id: string | null;
@@ -79,6 +80,7 @@ const planned = {
   upgrade: "flag",
   http: "flag",
   report: "flag",
+  machine: "flag",
   caller: "text",
   route: "text",
   id: "text?",
@@ -170,6 +172,7 @@ export function createApp(o: Config = {}) {
         req.headers.get("x-core-safety-block-mode") ?? "",
         base,
         flag(o.egress !== false),
+        flag((req.headers.get("authorization") ?? "").trim() !== ""),
       ],
       planned,
     );
@@ -200,6 +203,7 @@ export function createApp(o: Config = {}) {
         route: plan.route,
         direction: kind,
         caller: plan.caller,
+        classify: !plan.machine,
         untrusted: yes(runBlasto("untrusted", mime, flag(traits(path + raw).has("file")))),
       });
       if (!d.allowed) {

@@ -6,4 +6,6 @@ Las rutas de estado, inicio de sesión y eventos pasan sin análisis de contenid
 
 La puerta de enlace revisa los mensajes, las tareas, las respuestas, los archivos y las instrucciones de herramientas antes de enviarlos. Incluye en el análisis los valores de los parámetros de consulta. Si el texto está vacío o solo contiene espacios en blanco, signos de puntuación o delimitadores JSON, se omite el clasificador. Se mantienen los filtros previos, las reglas y las comprobaciones de huellas configuradas. La firma conserva `screened=true`. Revise también las herramientas antes de ejecutarlas.
 
+Las solicitudes autenticadas de los nodos de trabajo a `/api/nodes/{id}/heartbeat`, `/api/nodes/{id}/complete`, `/api/nodes/{id}/checkpoint` y `/api/nodes/secrets` omiten el clasificador del modelo. Siguen vigentes las reglas, las huellas y S1, también con cargas grandes de heartbeat y complete. Las solicitudes sin encabezado Authorization conservan la revisión completa y el cierre ante fallos. Las cargas que superan el límite de bytes devuelven 413.
+
 Si recibe un error 403 con safety_blocked, muestre safe_response si está disponible. En caso contrario, muestre el motivo. Si recibe un error 503, vuelva a intentarlo más tarde sin omitir la revisión.
