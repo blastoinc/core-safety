@@ -18,3 +18,7 @@ Keep TypeScript and JavaScript strictly limited to:
 When you need a new rule, limit, label, message or status, add it to a `.blasto` file with a test in `blasto/main.blasto`. Every error in the Blasto program must fail closed. After each change under `blasto/`, run `npm run test:blasto` and `npm run build:blasto`, then commit `generated/blasto/program.wasm` and `generated/blasto/SHA256SUMS` with the source.
 
 Keep [`.blastospec`](.blastospec) and `spec/core-safety.blasto.json` in sync with the moderation contract. Run `blasto spec check .blastospec` after a change.
+
+## BlastoSpec
+
+The BlastoSpec for this repository is the version 2 moderation contract in [`.blastospec`](.blastospec), with `spec/core-safety.blasto.json` kept as an identical copy. `spec/core-safety-routes.blastospec` lists every HTTP route the service serves so the coverage check can confirm none is missing. Read them before you change anything. Every code, API, policy or behavior change must keep the BlastoSpec updated in the same pull request. The `blastospec-coverage` CI workflow enforces this with `python3 scripts/blastospec_coverage.py`, and `npm test` fails when the two copies of the moderation contract differ.
