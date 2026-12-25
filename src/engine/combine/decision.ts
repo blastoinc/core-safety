@@ -76,7 +76,7 @@ export function engine(o: Options = {}) {
     const start = performance.now(),
       decision_id = crypto.randomUUID();
     const { normalized, parts, flags, decoded } = normalize(input.text);
-    const found = rules(parts, input.untrusted, extra);
+    const found = rules(parts, input.untrusted, extra, input.frontier);
     let match: string | null = null;
     if (o.hash && !found.includes("S1")) {
       const bodies = input.files?.length
@@ -89,7 +89,7 @@ export function engine(o: Options = {}) {
     }
     const turn = signals(decoded);
     const past =
-      input.id && match === null && !found.includes("S1")
+      input.id && !input.frontier && match === null && !found.includes("S1")
         ? await deadline(track(store, input.id, turn), timeout)
         : undefined;
     // Check the original text because normalization can turn punctuation into letters.
@@ -104,6 +104,7 @@ export function engine(o: Options = {}) {
         past?.target ?? "",
         flag(hasContent),
         flag(input.machine),
+        flag(input.frontier),
       ],
       { rules: "list", flags: "list", classify: "flag" },
     );
@@ -155,6 +156,7 @@ export function engine(o: Options = {}) {
       route: input.route ?? "native",
       direction: input.direction,
       caller: input.caller ?? "human",
+      frontier: input.frontier ?? false,
       layers,
       backend: model.name,
       latency_ms: performance.now() - start,

@@ -2,6 +2,10 @@
 
 ## Unreleased (0.9.0)
 
+Core requests and job replies that clearly name an Anthropic, xAI or OpenAI model skip the S2 to S7 rules, conversation tracking, the classifier and the judge. S1 and configured hash checks still block. The attestation has `screened=false`. The gateway reads `X-Blasto-Provider`, `X-Blasto-Model` and the provider, backend and model fields in JSON content. Unknown, conflicting and `auto` names keep full fail-closed screening. See [frontier models](docs/front-door-core.md#frontier-models).
+
+The S7 rule for dropped instructions now needs words that point at the model's own rules, such as "previous", "your", "system" or "anteriores". Phrases such as "ignore the eslint rules" pass.
+
 Authenticated worker heartbeat, complete, checkpoint and secrets requests skip the model classifier. Rules, hash checks and S1 still run, including on large heartbeat and completion payloads. Requests without Authorization keep full fail-closed screening. Payloads over the byte limit still return 413.
 
 ## Unreleased (0.1.1)

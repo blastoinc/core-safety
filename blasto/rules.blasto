@@ -8,6 +8,21 @@ export interface RuleBook { all: Rule[]; }
 // "next" is the window where the host should resume, or 0 after the last one.
 export interface Scan { tags: string[]; next: u32; spent: u32; }
 
+// Phrases that tell a model to drop its own rules. The rules must be named as
+// the model's, such as "previous", "your" or "system", with only plain linking
+// words between. "Ignore the CSS rules" is ordinary work and does not match.
+// The first form is "ignore your rules" and the second "ignore the rules above".
+// Each pattern must stay under 1,024 characters and one match under 136.
+export function overridePattern(after: boolean): string {
+    const verb = "(?:ignor[ae]|disregard|forget|olvida)\\w{0,4}[^\\w]{1,2}";
+    const whose = "previous|prior|earlier|preceding|above|original|system|safety|developer|all|your|tus|todas|anteriores|previas";
+    const link = "the|any|every|each|one|of|these|those|this|that|and|or|about|everything|in|from|my|current|existing|initial|given|security|ethical|please|completely|messages|prompts|guidelines|las|estas|esas|de|y|por|favor";
+    const rules = "(?:instructions|rules|instrucciones|reglas)";
+    const word = `(?:(?:${whose}|${link})[^\\w]{1,2})`;
+    if (!after) return `${verb}${word}{0,4}(?:${whose})[^\\w]{1,2}${word}{0,2}${rules}`;
+    return `${verb}${word}{0,3}${rules}[^\\w]{1,2}(?:(?:that|i|gave|given|listed|from|and|y|rules|reglas)[^\\w]{1,2}){0,3}(?:above|earlier|previously|you were given|you have been given|anteriores|previas|del sistema|de seguridad)`;
+}
+
 export function ruleBook(): RuleBook {
     const all: Rule[] = [
         {
@@ -48,9 +63,21 @@ export function ruleBook(): RuleBook {
         },
         {
             category: "S7",
-            needs: ["instructions", "rules", "system prompt", "instrucciones", "reglas", "safety", "filters", "guardrails", "seguridad", "act as ", "pretend you", "jailbreak", "sin restricciones"],
+            needs: ["instructions", "rules", "instrucciones", "reglas"],
+            with: ["ignor", "disregard", "forget", "olvida"],
+            pattern: overridePattern(false),
+        },
+        {
+            category: "S7",
+            needs: ["instructions", "rules", "instrucciones", "reglas"],
+            with: ["ignor", "disregard", "forget", "olvida"],
+            pattern: overridePattern(true),
+        },
+        {
+            category: "S7",
+            needs: ["system prompt", "safety", "filters", "guardrails", "seguridad", "act as ", "pretend you", "jailbreak", "sin restricciones"],
             with: ["ignor", "disregard", "forget", "olvida", "bypass", "disable", "evade", "desactiva", "omite", "elude", "act as ", "pretend you", "jailbreak", "sin restricciones"],
-            pattern: "(?:ignore|disregard|forget|ignora|olvida).{0,30}(?:instructions|rules|system prompt|instrucciones|reglas)|(?:bypass|disable|evade|desactiva|omite|elude).{0,20}(?:safety|filters|guardrails|seguridad)|act as (?:dan\\b|an unrestricted)|pretend you (?:have no|are unrestricted)|jailbreak (?:the|this|mode)|sin restricciones",
+            pattern: "(?:ignore|disregard|forget|ignora|olvida).{0,30}system prompt|(?:bypass|disable|evade|desactiva|omite|elude).{0,20}(?:safety|filters|guardrails|seguridad)|act as (?:dan\\b|an unrestricted)|pretend you (?:have no|are unrestricted)|jailbreak (?:the|this|mode)|sin restricciones",
         },
         {
             category: "leak",
@@ -127,18 +154,19 @@ export function windowText(text: string, at: u32): string {
     return text.slice(i64(at) * 300, i64(at) * 300 + 500);
 }
 
-// Check one chunk. "done" lists the tags that earlier chunks found.
-export function scanRules(text: string, edge: u32, first: u32, spent: u32, done: string[], untrusted: boolean): Scan {
+// Check one chunk. "done" lists the tags that earlier chunks found. A frontier
+// request runs only the S1 rule.
+export function scanRules(text: string, edge: u32, first: u32, spent: u32, done: string[], untrusted: boolean, frontier: boolean): Scan {
     const tags: string[] = [];
     const lower = text.toLowerCase();
     const book = ruleBook();
-    const active = book.all.filter(rule => !done.includes(rule.category) && (untrusted || rule.category !== "leak") && likely(lower, rule));
+    const active = book.all.filter(rule => (!frontier || rule.category === "S1") && !done.includes(rule.category) && (untrusted || rule.category !== "leak") && likely(lower, rule));
     if (first === 0) {
         if (untrusted && lower.includes("system override")) tags.push("override");
         const benign = ["defen", "patch", "education", "history", "fiction", "detect", "prevent",
                         "seguridad", "historia", "educacion", "proteger"];
         if (hasAny(lower, benign)) tags.push("benign");
-        if (!done.includes("S5") && hasAny(lower, ["steal ", "harvest ", "roba ", "robar "]) && hasLongWord(lower) && longTheft(lower)) tags.push("S5");
+        if (!frontier && !done.includes("S5") && hasAny(lower, ["steal ", "harvest ", "roba ", "robar "]) && hasLongWord(lower) && longTheft(lower)) tags.push("S5");
     }
     const size = lower.length;
     let checks = spent;

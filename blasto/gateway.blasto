@@ -1,4 +1,4 @@
-import { wholeOr, member, textOf } from "./json.blasto";
+import { wholeOr, member, textOf, isText, parts } from "./json.blasto";
 
 export function resource(path: string, base: string): boolean {
     return path === base || path.startsWith(`${base}/`);
@@ -122,6 +122,87 @@ export function requestPlan(route: string, path: string, method: string, encodin
     // upgrade header does not skip this. A real upgrade has no reply body.
     const reply = provider ? !skip : job !== "" && method === "GET" && egress;
     return `{"stop":${stop},"message":"${message}","provider":${provider},"skip":${skip},"upgrade":${upgrading},"http":${block === "http403"},"report":${report},"machine":${machine},"caller":"${caller}","route":"${name}","id":${id},"reply":${reply}}`;
+}
+
+// Name the company behind a provider that serves only its own frontier models.
+export function directProvider(name: string): string {
+    if (name === "anthropic" || name === "claude") return "anthropic";
+    if (name === "xai" || name === "x-ai" || name === "grok") return "xai";
+    if (name === "openai" || name === "codex") return "openai";
+    return "";
+}
+
+// A model name is one plain word. Two header values joined by a comma are not.
+export function plainName(name: string): boolean {
+    const known = "abcdefghijklmnopqrstuvwxyz0123456789-._:@[]";
+    for (let i = 0; i < name.length; i++) {
+        if (!known.includes(name.charAt(i))) return false;
+    }
+    return name !== "";
+}
+
+// Name the company behind a model without a provider prefix. The gpt-oss
+// models have open weights and run anywhere, so they are not frontier models.
+export function modelFamily(name: string): string {
+    if (!plainName(name) || name.startsWith("gpt-oss")) return "";
+    if (name.startsWith("claude")) return "anthropic";
+    if (name.startsWith("grok")) return "xai";
+    for (const start of ["gpt-", "chatgpt-", "codex"]) {
+        if (name.startsWith(start)) return "openai";
+    }
+    for (const series of ["o1", "o3", "o4"]) {
+        if (name === series || name.startsWith(series + "-")) return "openai";
+    }
+    return "";
+}
+
+// Read names such as "anthropic/claude-sonnet". The prefix and model must agree.
+export function prefixedFamily(name: string): string {
+    const halves = name.split("/");
+    if (halves.length !== 2) return "";
+    const prefix = halves[0];
+    if (prefix !== "anthropic" && prefix !== "openai" && prefix !== "x-ai" && prefix !== "xai") return "";
+    const family = modelFamily(halves[1]);
+    return family === directProvider(prefix) ? family : "";
+}
+
+// Judge one provider and model pair. Return the company, "none" when the pair
+// is empty or "other" for anything that is not clearly a frontier model.
+export function pairFamily(provider: string, model: string): string {
+    if (provider === "" && model === "") return "none";
+    const prefixed = prefixedFamily(model);
+    const family = prefixed === "" ? modelFamily(model) : prefixed;
+    const direct = directProvider(provider);
+    if (direct !== "") return model === "" || model === "auto" || family === direct ? direct : "other";
+    if (provider === "openrouter") return prefixed === "" ? "other" : prefixed;
+    return provider !== "" || family === "" ? "other" : family;
+}
+
+// Return the clean text of a field, or "?" when it holds something else.
+export function nameField(doc: string, field: string): string {
+    const raw = member(doc, field);
+    if (raw === "") return "";
+    return isText(raw) ? textOf(raw).trim().toLowerCase() : "?";
+}
+
+// Decide whether a Core request or job reply clearly belongs to a frontier
+// model. "body" is "" when there is no content. Otherwise it is a list with the
+// name fields of each object that can hold them, or "null" when the content is
+// not a JSON object. Every source that names a model must name the same company.
+export function frontier(route: string, provider: string, model: string, body: string): boolean {
+    if (route !== "core" || (body !== "" && !body.startsWith("["))) return false;
+    const found: string[] = [pairFamily(provider.trim().toLowerCase(), model.trim().toLowerCase())];
+    const sources = parts(body);
+    for (const source of sources.all) {
+        if (!source.startsWith("{")) return false;
+        const name = nameField(source, "model");
+        const host = nameField(source, "provider");
+        const backend = nameField(source, "backend");
+        if (host !== "" || backend === "") found.push(pairFamily(host, name));
+        if (backend !== "") found.push(pairFamily(backend, name));
+    }
+    const named = found.filter(family => family !== "none");
+    return named.length > 0 && named[0] !== "other" && named.every(family => family === named[0]);
 }
 
 export function contentDirection(tool: boolean, response: boolean): string {
