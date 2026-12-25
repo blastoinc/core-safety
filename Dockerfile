@@ -12,6 +12,8 @@ WORKDIR /app
 ENV HOST=0.0.0.0 PORT=8787
 COPY --from=build /app/dist/src ./src
 COPY --from=build /app/dist/policies ./policies
+COPY src/blasto-node.mjs ./src/
+COPY generated/blasto ./generated/blasto
 COPY package.json LICENSE NOTICE ./
 USER node
 EXPOSE 8787

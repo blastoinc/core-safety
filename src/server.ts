@@ -1,7 +1,9 @@
 import { createServer, request as http, type IncomingMessage } from "node:http";
 import { request as https } from "node:https";
 import { Readable } from "node:stream";
+import { runBlasto } from "./blasto-runtime.js";
 import { loadBundles } from "./engine/bundles/store.js";
+import { flag, list, yes } from "./host.js";
 import { configure, type Env } from "./worker.js";
 
 function incoming(req: IncomingMessage) {
@@ -18,8 +20,11 @@ function incoming(req: IncomingMessage) {
 export async function server(env: Env) {
   const dir = env.CORE_SAFETY_BUNDLE_DIR,
     key = env.CORE_SAFETY_BUNDLE_PUBLIC_KEY;
-  if ((dir !== undefined || key !== undefined) && (!dir || !key))
-    throw Error("Set bundle directory and public key");
+  const problem = runBlasto(
+    "bundle-settings",
+    list([flag(dir !== undefined), flag(key !== undefined), dir ?? "", key ?? ""]),
+  );
+  if (problem) throw Error(problem);
   const app = await configure(env, dir && key ? await loadBundles(dir, key) : undefined);
   const node = createServer(async (req, res) => {
     try {
@@ -39,19 +44,15 @@ export async function server(env: Env) {
     }
   });
   node.on("upgrade", async (req, socket, head) => {
-    if (
-      !env.UPSTREAM_CORE_URL ||
-      req.headers.upgrade?.toLowerCase() !== "websocket" ||
-      req.method !== "GET" ||
-      !req.url?.startsWith("/")
-    )
-      return socket.destroy();
     try {
+      const { headers, method = "", url: path = "" } = req;
+      const facts = [flag(env.UPSTREAM_CORE_URL), headers.upgrade ?? "", method, path];
+      if (!yes(runBlasto("socket", list(facts)))) return socket.destroy();
       const request = incoming(req);
       const signed = await app.upgrade(request);
-      const url = new URL(env.UPSTREAM_CORE_URL + req.url);
+      const url = new URL(signed.url);
       const upstream = (url.protocol === "https:" ? https : http)(url, {
-        headers: Object.fromEntries(signed),
+        headers: Object.fromEntries(signed.headers),
       });
       upstream.on("upgrade", (reply, peer, rest) => {
         socket.write(

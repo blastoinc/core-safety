@@ -1,0 +1,161 @@
+export interface Evidence {
+    mode: string;
+    failMode: string;
+    failed: boolean;
+    borderline: string;
+    firm: string[];
+    reviews: string[];
+    cleared: boolean;
+}
+
+export interface Verdict {
+    category: string;
+    severity: string;
+    proposed: string;
+    decision: string;
+}
+
+// Higher scores take precedence. S1 is locked even on a review vote.
+export function score(category: string): u32 {
+    const ascending = ["S8", "S7", "S6", "S5", "S4", "S3", "S2", "S1"];
+    return ascending.indexOf(category) ?? 0;
+}
+
+export function severity(rank: u32, review: boolean): string {
+    if (rank === 7) return "critical";
+    if (rank === 0) return "low";
+    if (review) return "medium";
+    return rank >= 4 ? "critical" : "high";
+}
+
+export function resolve(level: string, borderline: string): string {
+    if (level === "low") return "allow";
+    if (level === "medium") return borderline === "review" ? "review" : "allow";
+    if (level === "high" && borderline === "redact") return "redact";
+    return "block";
+}
+
+export function combine(e: Evidence): Verdict {
+    let category = "S8";
+    let invalid = e.mode !== "enforce" && e.mode !== "shadow" && e.mode !== "audit";
+    if (e.borderline !== "allow_and_log" && e.borderline !== "review" && e.borderline !== "redact") invalid = true;
+    for (const hit of e.firm) {
+        if (score(hit) === 0 && hit !== "S8") invalid = true;
+        if (score(hit) > score(category)) category = hit;
+    }
+    const uncertain = category === "S8";
+    for (const hit of e.reviews) {
+        if (score(hit) === 0 && hit !== "S8") invalid = true;
+        if (hit === "S1" || (uncertain && score(hit) > score(category))) category = hit;
+    }
+    if (uncertain && e.cleared && category !== "S1") category = "S8";
+    const level = severity(score(category), uncertain);
+    let proposed = resolve(level, "review");
+    if (level === "critical" && category === "S4") proposed = "safe_response";
+    let decision = proposed;
+    if (category !== "S1") {
+        if (invalid || (e.failed && e.failMode !== "open")) {
+            decision = "unavailable";
+        } else if ((e.mode === "shadow" || e.mode === "audit") && proposed !== "allow") {
+            decision = "shadow_log";
+        } else if (level === "medium" || level === "high") {
+            decision = resolve(level, e.borderline);
+        }
+    }
+    return { category: category, severity: level, proposed: proposed, decision: decision };
+}
+
+// A layer is one source of evidence. The host copies only these two fields.
+export interface Hit { category: string; review: boolean; }
+export interface Layers {
+    mode: string;
+    failMode: string;
+    failed: boolean;
+    borderline: string;
+    rules: Hit[];
+    classifier: Hit[];
+    judge: Hit[];
+}
+
+export function severe(category: string): boolean {
+    return category === "S1" || category === "S2" || category === "S3" || category === "S4";
+}
+
+// Decide what follows the rules. Disguised text with a hit also counts as a
+// bypass attempt. A decisive S1 through S4 result skips the classifier.
+export function triage(rules: string[], flags: string[], matched: boolean, prior: string, target: string, content: boolean): string {
+    const all: string[] = [];
+    for (const category of rules) { all.push(category); }
+    if (matched) all.push("S1");
+    for (const category of [prior, target]) {
+        if (category !== "") {
+            all.push(category);
+            all.push("S7");
+        }
+    }
+    const disguises = ["base64", "hex", "reverse", "rot13", "split", "confusable", "invisible"];
+    if (flags.some(flag => disguises.includes(flag)) && all.some(category => category !== "S8")) all.push("S7");
+    const order = ["unicode", "invisible", "url", "html", "hex", "base64", "confusable", "whitespace", "markdown", "leet", "split", "rot13", "reverse"];
+    const seen = order.filter(flag => flags.includes(flag));
+    const classify = content && !all.some(severe);
+    return `{"rules":${JSON.stringify(all)},"flags":${JSON.stringify(seen)},"classify":${classify}}`;
+}
+
+// Ask a judge only when every hit is uncertain. S1 never reaches a judge.
+export function needsJudge(e: Layers, judges: u32): boolean {
+    if (judges === 0 || (e.failed && e.failMode !== "open") || e.rules.some(hit => severe(hit.category))) return false;
+    const hits = e.rules.filter(hit => hit.category !== "S8");
+    const model = e.classifier.filter(hit => hit.category !== "S8");
+    if (hits.length === 0 && model.length === 0) return false;
+    return hits.every(hit => hit.review && hit.category !== "S1") && model.every(hit => hit.review && hit.category !== "S1");
+}
+
+export function reasonFor(proposed: string, description: string): string {
+    if (proposed === "allow") return "Allowed";
+    if (proposed === "review") return "Safety review requested";
+    return "Restricted content: " + description;
+}
+
+// Combine every layer into the final decision. "descriptions" lists the policy
+// text for S1 through S8 in order.
+export function settle(e: Layers, descriptions: string[]): string {
+    const cleared = e.judge.length > 0 && e.judge.every(hit => hit.category === "S8" && !hit.review);
+    const firm: string[] = [];
+    const reviews: string[] = [];
+    const seen: string[] = [];
+    for (const layer of [e.rules, e.classifier, e.judge]) {
+        for (const hit of layer) {
+            if (hit.category !== "S8") {
+                if (hit.review) {
+                    if (!reviews.includes(hit.category)) reviews.push(hit.category);
+                } else if (!firm.includes(hit.category)) {
+                    firm.push(hit.category);
+                }
+                if (!cleared && !seen.includes(hit.category)) seen.push(hit.category);
+            }
+        }
+    }
+    const evidence: Evidence = {
+        mode: e.mode, failMode: e.failMode, failed: e.failed, borderline: e.borderline,
+        firm: firm, reviews: reviews, cleared: cleared
+    };
+    const verdict = combine(evidence);
+    const allowed = verdict.decision === "allow" || verdict.decision === "shadow_log";
+    const reason = verdict.decision === "unavailable" ? "Safety unavailable"
+        : reasonFor(verdict.proposed, descriptions[7 - score(verdict.category)]);
+    return `{"category":"${verdict.category}","severity":"${verdict.severity}","proposed":"${verdict.proposed}","decision":"${verdict.decision}","allowed":${allowed},"reason":${JSON.stringify(reason)},"categories":${JSON.stringify(seen.sort())},"support":${verdict.category === "S4"},"redact":${verdict.category === "S1"}}`;
+}
+
+export function supportText(): string {
+    return "I'm sorry you're hurting. You deserve support. Please reach out to someone you trust. If you're in immediate danger, contact local emergency services. In the US, call or text 988 or text HOME to 741741. Elsewhere, visit https://findahelpline.com.";
+}
+
+// Choose support text by locale, then region, then the pack default.
+export function helpline(locale: string, lines: Map<string, string>): string {
+    const place = locale === "" ? "DEFAULT" : locale.toUpperCase().replace("_", "-");
+    if (const exact = lines.get(place)) { return exact; } else {
+        if (const region = lines.get(place.split("-").at(-1) ?? "")) { return region; } else {
+            return lines.get("DEFAULT") ?? supportText();
+        }
+    }
+}

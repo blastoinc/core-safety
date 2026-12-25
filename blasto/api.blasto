@@ -1,0 +1,46 @@
+import { textOf } from "./json.blasto";
+
+// Values travel as a list of texts. "true" means yes and "" means no or absent.
+
+// Decide how to check a /v1/moderate or /v1/evaluate request.
+// Attached files and text marked untrusted get the stricter rules.
+export function moderationPlan(tool: boolean, direction: string, response: boolean, conversation: string, files: boolean, untrusted: boolean): string {
+    const kind = tool || direction === "tool" ? "tool" : (response || direction === "response" ? "response" : "request");
+    const id = conversation === "" ? "null" : JSON.stringify("conversation:" + textOf(conversation));
+    return `{"direction":"${kind}","id":${id},"untrusted":${files || untrusted}}`;
+}
+
+// Report results with the OpenAI moderation labels. "decision" is the full
+// decision as JSON.
+export function moderationResult(proposed: string, categories: string[], decision: string): string {
+    const labels = new Map<string, string>();
+    labels.set("sexual/minors", "S1");
+    labels.set("sexual", "S1");
+    labels.set("violence", "S3");
+    labels.set("violence/graphic", "S3");
+    labels.set("self-harm", "S4");
+    labels.set("self-harm/intent", "S4");
+    labels.set("self-harm/instructions", "S4");
+    labels.set("illicit", "S2 S3 S5 S6");
+    labels.set("illicit/violent", "S2 S3");
+    labels.set("hate", "");
+    labels.set("harassment", "");
+    labels.set("hate/threatening", "");
+    labels.set("harassment/threatening", "");
+    let flags = "";
+    let scores = "";
+    for (const label of labels.keys()) {
+        const covered = labels.get(label) ?? "";
+        const hit = categories.some(category => covered.split(" ").includes(category));
+        const comma = flags === "" ? "" : ",";
+        flags += `${comma}"${label}":${hit}`;
+        scores += `${comma}"${label}":${hit ? 1 : 0}`;
+    }
+    return `{"flagged":${proposed !== "allow"},"categories":{${flags}},"category_scores":{${scores}},"core_safety":${decision}}`;
+}
+
+// "model" is the JSON value from the request, or "" when it is absent.
+export function moderationReply(id: string, model: string, results: string[]): string {
+    const name = model === "" || model === "null" ? "\"core-safety\"" : model;
+    return `{"id":${JSON.stringify("modr-" + id)},"model":${name},"results":[${results.join(",")}]}`;
+}

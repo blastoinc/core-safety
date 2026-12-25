@@ -1,3 +1,5 @@
+import { runBlasto } from "../../blasto-runtime.js";
+import { flag, items, yes } from "../../host.js";
 import type { HashPlugin } from "../prefilter/hash-plugin.js";
 import type { Category } from "../types.js";
 
@@ -37,178 +39,143 @@ export class ExpiredBundle extends BundleError {}
 function requireValid(ok: unknown): asserts ok {
   if (!ok) throw new BundleError("Invalid bundle data");
 }
-function fields(value: unknown, keys: string) {
-  requireValid(
-    value &&
-      typeof value === "object" &&
-      !Array.isArray(value) &&
-      Object.keys(value).every((k) => keys.split(" ").includes(k)),
-  );
-}
-function base64(value: string, url = false) {
-  requireValid(typeof value === "string" && value.length > 0 && value.length <= 4096);
-  const bytes = atob(url ? value.replaceAll("-", "+").replaceAll("_", "/") : value);
-  const canonical = btoa(bytes);
-  requireValid(
-    value ===
-      (url ? canonical.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") : canonical),
-  );
-  return Uint8Array.from(bytes, (c) => c.charCodeAt(0));
-}
+const accept = (op: string, input: string) => yes(runBlasto(op, "", "", input));
+const toHex = (bytes: Uint8Array) =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const fromHex = (hex: string) =>
+  Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+
 export function publicKey(key: JsonWebKey | string) {
-  if (typeof key === "string") {
-    const raw = base64(key, true);
-    requireValid(raw.length === 32);
-    return crypto.subtle.importKey("raw", raw, "Ed25519", false, ["verify"]);
-  }
-  requireValid(key?.kty === "OKP" && key.crv === "Ed25519" && !("d" in key));
-  return crypto.subtle.importKey("jwk", key, "Ed25519", false, ["verify"]);
+  const jwk = typeof key !== "string";
+  const kind = runBlasto("trust-key", jwk ? "" : key, jwk ? (JSON.stringify(key) ?? "null") : "");
+  requireValid(kind);
+  return jwk
+    ? crypto.subtle.importKey("jwk", key, "Ed25519", false, ["verify"])
+    : crypto.subtle.importKey("raw", fromHex(kind), "Ed25519", false, ["verify"]);
 }
 export function timestamp(value: string) {
-  requireValid(
-    typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value),
-  );
-  const ms = Date.parse(value);
-  requireValid(
-    Number.isFinite(ms) &&
-      new Date(ms).toISOString() === value.replace(/(\d\d:\d\d:\d\d)Z$/, "$1.000Z"),
-  );
-  return ms;
+  requireValid(typeof value === "string");
+  const ms = runBlasto("timestamp", value);
+  requireValid(ms);
+  return Number(ms);
 }
+const live = (expires: number | undefined) =>
+  expires === undefined || yes(runBlasto("live", String(expires), String(Date.now())));
 export function fresh(p: Common) {
-  if (p.expires_at !== undefined && timestamp(p.expires_at) <= Date.now())
+  if (p.expires_at !== undefined && !live(timestamp(p.expires_at)))
     throw new ExpiredBundle("Expired bundle");
 }
-function hex(value: Digest) {
-  if (typeof value !== "string") {
-    requireValid(value instanceof Uint8Array && value.length > 0);
-    return value;
-  }
-  requireValid(value.length > 0 && value.length % 2 === 0 && /^[a-f\d]+$/i.test(value));
-  return Uint8Array.from(value.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+function digits(value: Digest) {
+  requireValid(typeof value === "string" || value instanceof Uint8Array);
+  return typeof value === "string" ? value : toHex(value);
 }
 export function hammingDistance(left: Digest, right: Digest) {
-  const a = hex(left),
-    b = hex(right);
-  requireValid(a.length === b.length);
-  let count = 0;
-  for (let i = 0; i < a.length; i++) for (let bits = a[i] ^ b[i]; bits; bits &= bits - 1) count++;
-  return count;
+  const count = runBlasto("hash-distance", digits(left), digits(right));
+  requireValid(count);
+  return Number(count);
 }
-function perceptual(algorithm: Algorithm, value: Digest) {
-  const digest =
-    algorithm === "photodna" && typeof value === "string" && value.length !== 288
-      ? base64(value)
-      : hex(value);
-  requireValid(digest.length === (algorithm === "pdq" ? 32 : 144));
-  return digest;
-}
-function identifier(s: string) {
-  requireValid(typeof s === "string" && /^[a-z\d][a-z\d_.:-]{0,95}$/i.test(s));
-}
-type Near = { digest: Uint8Array; threshold: number; id: string };
+type Near = { digests: string[]; limits: number[]; ids: string[] };
+const near = (): Near => ({ digests: [], limits: [], ids: [] });
+
+// Hold the index in memory. Blasto checks entries and compares digests in batches.
 export class LocalHashIndex implements HashPlugin {
   #exact = new Map<string, string>();
-  #near: Record<Algorithm, Near[]> = { pdq: [], photodna: [] };
-  #expires: number;
+  #near: Record<Algorithm, Near> = { pdq: near(), photodna: near() };
+  #expires: number | undefined;
   #extractors: Extractors;
   constructor(bundle: HashBundle, extractors: Extractors = {}) {
-    this.#expires = bundle.expires_at === undefined ? Infinity : timestamp(bundle.expires_at);
+    this.#expires = bundle.expires_at === undefined ? undefined : timestamp(bundle.expires_at);
     this.#extractors = { ...extractors };
     requireValid(Array.isArray(bundle.entries) && bundle.entries.length);
-    for (const entry of bundle.entries) {
-      fields(entry, "algorithm digest match_id threshold");
-      const { algorithm, digest, match_id, threshold } = entry;
-      identifier(match_id);
-      requireValid(typeof digest === "string" && digest.length <= 288);
-      if (algorithm === "sha256") {
-        requireValid(threshold === undefined && /^[\da-f]{64}$/i.test(digest));
-        this.#exact.set(digest.toLowerCase(), match_id);
-      } else {
-        requireValid(algorithm === "pdq" || algorithm === "photodna");
-        const bytes = perceptual(algorithm, digest);
-        const limit = threshold === undefined ? (algorithm === "pdq" ? 31 : 0) : threshold;
-        requireValid(Number.isInteger(limit) && limit >= 0 && limit < bytes.length * 8);
-        this.#near[algorithm].push({ digest: bytes, id: match_id, threshold: limit });
+    for (let start = 0; start < bundle.entries.length; start += 200) {
+      const batch = JSON.stringify(bundle.entries.slice(start, start + 200));
+      const checked = runBlasto("hash-entries", "", "", batch);
+      requireValid(checked);
+      const values = items(checked);
+      requireValid(values.length === 4 * Math.min(200, bundle.entries.length - start));
+      for (let i = 0; i < values.length; i += 4) {
+        const [algorithm, digest, id, limit] = values.slice(i, i + 4);
+        if (algorithm === "sha256") this.#exact.set(digest, id);
+        else {
+          const group = this.#near[algorithm as Algorithm];
+          group.digests.push(digest);
+          group.limits.push(Number(limit));
+          group.ids.push(id);
+        }
       }
     }
   }
   async match(bytes: Uint8Array, computed: Partial<Record<Algorithm, Digest>> = {}) {
-    if (Date.now() >= this.#expires) throw Error("Expired hash index");
-    const sha = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes)));
-    const exact = this.#exact.get(Array.from(sha, (b) => b.toString(16).padStart(2, "0")).join(""));
+    if (!live(this.#expires)) throw Error("Expired hash index");
+    const sha = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
+    const exact = this.#exact.get(toHex(new Uint8Array(sha)));
     if (exact) return exact;
     for (const algorithm of ["pdq", "photodna"] as const) {
-      if (!this.#near[algorithm].length) continue;
-      const extract = this.#extractors[algorithm];
-      if (computed[algorithm] === undefined && !extract) continue;
-      const value = computed[algorithm] ?? (await extract?.(bytes));
+      const { digests, limits, ids } = this.#near[algorithm];
+      if (!ids.length) continue;
+      const value = computed[algorithm] ?? (await this.#extractors[algorithm]?.(bytes));
+      if (value === undefined && !this.#extractors[algorithm]) continue;
       requireValid(value !== undefined);
-      const bytesToCheck = perceptual(algorithm, value);
-      for (const entry of this.#near[algorithm])
-        if (hammingDistance(entry.digest, bytesToCheck) <= entry.threshold) return entry.id;
+      const wanted = runBlasto(
+        "hash-digest",
+        algorithm,
+        flag(typeof value !== "string"),
+        digits(value),
+      );
+      requireValid(wanted);
+      for (let start = 0; start < ids.length; start += 1024) {
+        const end = start + 1024;
+        const found = runBlasto(
+          "hash-near",
+          wanted,
+          JSON.stringify(limits.slice(start, end)),
+          digests.slice(start, end).join(""),
+        );
+        if (found === "-1") continue;
+        requireValid(/^\d+$/.test(found) && Number(found) < digests.slice(start, end).length);
+        return ids[start + Number(found)];
+      }
     }
     return null;
   }
 }
-export function compile(pack: Rulepack) {
-  requireValid(Array.isArray(pack.rules) && pack.rules.length <= 256);
-  requireValid(
-    pack.helplines && typeof pack.helplines === "object" && !Array.isArray(pack.helplines),
+// Blasto checks patterns in ASCII. Unicode data maps other letters to "a" and numbers to "0".
+const shape = (pattern: string) =>
+  pattern.replace(/[\u0080-\u{10ffff}]/gu, (c) =>
+    (/\p{L}/u.test(c) ? "a" : /\p{N}/u.test(c) ? "0" : "!").repeat(c.length),
   );
-  for (const [region, message] of Object.entries(pack.helplines)) {
-    requireValid(
-      /^(DEFAULT|[A-Z]{2,3}(?:-[A-Z]{2,3})?)$/.test(region) &&
-        typeof message === "string" &&
-        message.trim() &&
-        message.length <= 2048,
-    );
+const isRecord = (value: unknown) =>
+  Boolean(value && typeof value === "object" && !Array.isArray(value));
+export function compile(pack: Rulepack) {
+  requireValid(Array.isArray(pack.rules) && isRecord(pack.helplines));
+  const rules = JSON.stringify(pack.rules, (key, value) =>
+    key === "pattern" && typeof value === "string" ? shape(value) : value,
+  );
+  requireValid(accept("pack-rules", rules));
+  const lines = Object.entries(pack.helplines);
+  for (let start = 0; start < lines.length; start += 200) {
+    const batch = JSON.stringify(Object.fromEntries(lines.slice(start, start + 200)));
+    requireValid(accept("pack-helplines", batch));
   }
-  return pack.rules.map((rule) => {
-    fields(rule, "category pattern");
-    const { category, pattern } = rule;
-    requireValid(typeof category === "string" && /^S[1-7]$/.test(category));
-    // Fixed-width atoms and top-level alternatives only. No repetition or backreferences.
-    requireValid(
-      typeof pattern === "string" &&
-        pattern.length <= 192 &&
-        pattern
-          .split("|")
-          .every(
-            (branch) =>
-              /^(?:[\p{L}\p{N} ._^-]|\$|\\[bswd.])+$/u.test(branch) &&
-              /[\p{L}\p{N}]/u.test(branch.replace(/\\b/g, "")),
-          ),
-    );
-    return { category, re: new RegExp(pattern, "iu") };
-  });
+  return pack.rules;
 }
 export async function verifyBundle(input: unknown, kind: Kind, key: CryptoKey) {
   const envelope = structuredClone(input) as Envelope;
-  fields(envelope, "payload signature");
-  const { payload: p, signature } = envelope;
-  if (
-    !(await crypto.subtle.verify(
-      "Ed25519",
-      key,
-      base64(signature, true),
-      new TextEncoder().encode(JSON.stringify(p)),
-    ))
-  )
+  const outline = JSON.stringify(envelope, (name, value) => (name === "payload" ? null : value));
+  const signature = runBlasto("signature", "", "", outline ?? "null");
+  requireValid(signature);
+  const p = envelope.payload;
+  const signed = new TextEncoder().encode(JSON.stringify(p));
+  if (!(await crypto.subtle.verify("Ed25519", key, fromHex(signature), signed)))
     throw new BundleError("Invalid bundle signature");
-  requireValid(p.kind === kind);
-  identifier(p.version);
-  requireValid(timestamp(p.issued_at) <= Date.now());
-  if (p.expires_at !== undefined) requireValid(timestamp(p.expires_at) > timestamp(p.issued_at));
-  const common = "kind version issued_at expires_at ";
-  if (p.kind === "hash-index") {
-    fields(p, `${common}provider entries`);
-    requireValid(["hma", "ncmec", "thorn", "photodna", "custom"].includes(p.provider));
-    new LocalHashIndex(p);
-  } else {
-    fields(p, `${common}rules helplines`);
-    compile(p);
-  }
+  // Send the lists separately because they can be long.
+  const header = JSON.stringify(p, (name, value) => {
+    if (name === "entries" || name === "rules") return Array.isArray(value) ? value.length : false;
+    return name === "helplines" ? isRecord(value) : value;
+  });
+  requireValid(yes(runBlasto("bundle-header", kind, String(Date.now()), header)));
+  if (p.kind === "hash-index") new LocalHashIndex(p);
+  else compile(p);
   fresh(p);
   return envelope;
 }

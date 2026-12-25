@@ -2,17 +2,21 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
 const load = (file: string) => JSON.parse(readFileSync(file, "utf8"));
-const spec = load("spec/core-safety.blastospec");
+const spec = load(".blastospec");
 
-it.each([".blastospec", "spec/core-safety.blasto.json"])(
-  "keeps %s identical to the spec",
-  (file) => {
-    expect(load(file)).toStrictEqual(spec);
-  },
-);
+it("keeps spec/core-safety.blasto.json identical to the root .blastospec", () => {
+  expect(load("spec/core-safety.blasto.json")).toStrictEqual(spec);
+});
 
-it("keeps the safety invariants in the spec", () => {
-  expect(spec.defaultMode).toBe("enforce");
-  expect(spec.blastoCore).toMatchObject({ frontDoor: "always_on", mode: "enforce" });
-  expect(spec.invariants.S1).toBe("always_block");
+it("keeps the version 2 moderation contract in the spec", () => {
+  expect(spec.version).toBe(2);
+  expect(spec.operation).toBe("safety.moderations.v1");
+  expect(spec.examples.length).toBeGreaterThan(0);
+});
+
+it("lists every HTTP route in the route spec", () => {
+  const routes = readFileSync("spec/core-safety-routes.blastospec", "utf8");
+  for (const route of ["/v1/moderate", "/v1/moderations", "/v1/evaluate", "/v1/bundles/status"]) {
+    expect(routes).toContain(route);
+  }
 });

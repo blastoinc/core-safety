@@ -2,7 +2,18 @@ import defaults from "../policies/default-policy.json" with { type: "json" };
 import { backend } from "./engine/classifier/index.js";
 import { runtimeJudge } from "./engine/judge/runtime-judge.js";
 import type { AI } from "./engine/types.js";
-import { type Config, createApp } from "./gateway/app.js";
+import { type Config, createApp, unavailable } from "./gateway/app.js";
+import { ask, flag } from "./host.js";
+
+interface Settings {
+  error: string;
+  mode: string;
+  failMode: string;
+  borderlineAction: string;
+  judge: string;
+  backend: string;
+  egress: boolean;
+}
 export interface Env {
   CORE_SAFETY_BUNDLE_DIR?: string;
   CORE_SAFETY_BUNDLE_PUBLIC_KEY?: string;
@@ -25,72 +36,83 @@ export interface Env {
   JUDGE_URL?: string;
   JUDGE_MODEL?: string;
 }
+async function signingKeys(text: string): Promise<CryptoKeyPair> {
+  try {
+    const jwk = JSON.parse(text);
+    const open = { kty: "OKP", crv: "Ed25519", x: jwk.x };
+    return {
+      privateKey: await crypto.subtle.importKey("jwk", jwk, "Ed25519", false, ["sign"]),
+      publicKey: await crypto.subtle.importKey("jwk", open, "Ed25519", true, ["verify"]),
+    };
+  } catch {
+    // The original error can quote part of the key.
+    throw Error("Invalid signing key");
+  }
+}
 export async function configure(
   env: Env,
   bundles: Pick<Config, "hash" | "rulepack" | "bundleStatus"> = {},
 ) {
-  let keys: CryptoKeyPair | undefined;
-  if (env.SIGNING_JWK) {
-    const jwk = JSON.parse(env.SIGNING_JWK);
-    keys = {
-      privateKey: await crypto.subtle.importKey("jwk", jwk, "Ed25519", false, ["sign"]),
-      publicKey: await crypto.subtle.importKey(
-        "jwk",
-        { kty: "OKP", crv: "Ed25519", x: jwk.x },
-        "Ed25519",
-        true,
-        ["verify"],
-      ),
-    };
-  }
-  const mode = env.CORE_SAFETY_MODE ?? defaults.mode,
-    failMode = env.CORE_SAFETY_FAIL_MODE ?? "closed";
-  if ((mode !== "enforce" && mode !== "shadow") || (failMode !== "open" && failMode !== "closed"))
-    throw Error("Invalid policy");
-  const borderlineAction = env.CORE_SAFETY_BORDERLINE_ACTION ?? "allow_and_log";
-  if (borderlineAction !== "allow_and_log" && borderlineAction !== "review")
-    throw Error("Invalid borderline action");
+  const keys = env.SIGNING_JWK ? await signingKeys(env.SIGNING_JWK) : undefined;
+  // Convert here because JavaScript number rules decide which limits are valid.
   const maxBytes =
     env.CORE_SAFETY_MAX_BYTES === undefined ? undefined : Number(env.CORE_SAFETY_MAX_BYTES);
-  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes <= 0))
-    throw Error("Invalid byte limit");
-  if (env.JUDGE_PROVIDER && env.JUDGE_PROVIDER !== "workers-ai" && !env.JUDGE_URL)
-    throw Error("Missing judge URL");
-  if (env.JUDGE_PROVIDER === "workers-ai" && !env.AI) throw Error("Missing AI binding");
+  // Blasto fills in the defaults. A setting that is absent does not appear in this JSON.
+  const present = JSON.stringify({
+    mode: env.CORE_SAFETY_MODE,
+    failMode: env.CORE_SAFETY_FAIL_MODE,
+    borderline: env.CORE_SAFETY_BORDERLINE_ACTION,
+    egress: env.CORE_SAFETY_EGRESS,
+    backend: env.CORE_SAFETY_LAYER2_BACKEND,
+    judge: env.JUDGE_PROVIDER,
+    judgeUrl: env.JUDGE_URL,
+  });
+  const v = ask<Settings>(
+    "settings",
+    [present, JSON.stringify(defaults), maxBytes ?? "", flag(env.AI)],
+    {
+      error: "text",
+      mode: "text",
+      failMode: "text",
+      borderlineAction: "text",
+      judge: "text",
+      backend: "text",
+      egress: "flag",
+    },
+  );
+  if (v.error) throw Error(v.error);
   return createApp({
     ...bundles,
     locale: env.CORE_SAFETY_LOCALE,
-    borderlineAction,
+    borderlineAction: v.borderlineAction as Config["borderlineAction"],
     maxBytes,
-    egress: env.CORE_SAFETY_EGRESS !== "false",
-    judges: env.JUDGE_PROVIDER
-      ? [
-          runtimeJudge(
-            env.JUDGE_PROVIDER,
-            { url: env.JUDGE_URL ?? "", model: env.JUDGE_MODEL },
-            env.AI,
-          ),
-        ]
+    egress: v.egress,
+    judges: v.judge
+      ? [runtimeJudge(v.judge, { url: env.JUDGE_URL ?? "", model: env.JUDGE_MODEL }, env.AI)]
       : [],
     keys,
     service: env.CORE_SERVICE,
     core: env.UPSTREAM_CORE_URL,
     openai: env.UPSTREAM_OPENAI_URL,
     anthropic: env.UPSTREAM_ANTHROPIC_URL,
-    mode,
-    failMode,
-    backend: backend(
-      env.CORE_SAFETY_LAYER2_BACKEND ?? (env.AI ? defaults.cloudflare : defaults.local),
-      env.CLASSIFIER_URL,
-      env.AI,
-      env.CLASSIFIER_MODEL,
-    ),
+    mode: v.mode as Config["mode"],
+    failMode: v.failMode as Config["failMode"],
+    backend: backend(v.backend, env.CLASSIFIER_URL, env.AI, env.CLASSIFIER_MODEL),
   });
 }
 let app: ReturnType<typeof configure> | undefined;
 export default {
   async fetch(req: Request, env: Env) {
-    app ??= configure(env);
-    return (await app).fetch(req);
+    // Retry a failed start on the next request.
+    app ??= configure(env).catch((error) => {
+      app = undefined;
+      throw error;
+    });
+    try {
+      return await (await app).fetch(req);
+    } catch (error) {
+      console.error("Core Safety cannot start:", error instanceof Error ? error.message : "");
+      return unavailable();
+    }
   },
 };

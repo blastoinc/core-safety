@@ -17,7 +17,10 @@
     "lint": "biome check src tests eval sdk/typescript scripts",
     "eval": "tsx eval/bench.ts",
     "start": "node dist/src/cli.js",
-    "core-safety-bench": "tsx eval/bench.ts"
+    "core-safety-bench": "tsx eval/bench.ts",
+    "build:blasto": "node scripts/build-blasto.mjs",
+    "check:blasto": "node scripts/build-blasto.mjs --check",
+    "test:blasto": "node scripts/build-blasto.mjs --test-only"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
@@ -25,5 +28,11 @@
     "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
+  },
+  "imports": {
+    "#blasto-program": {
+      "node": "./src/blasto-node.mjs",
+      "default": "./src/blasto-worker.mjs"
+    }
   }
 }

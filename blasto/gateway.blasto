@@ -1,0 +1,208 @@
+import { wholeOr, member, textOf } from "./json.blasto";
+
+export function resource(path: string, base: string): boolean {
+    return path === base || path.startsWith(`${base}/`);
+}
+
+export function segment(path: string, prefix: string, suffix: string): boolean {
+    if (!path.startsWith(prefix) || !path.endsWith(suffix)) return false;
+    const id = path.stripPrefix(prefix);
+    const key = id.stripSuffix(suffix);
+    return key !== id && key !== "" && !key.includes("/");
+}
+
+export function fast(path: string, method: string): boolean {
+    const auth = ["/.well-known/openid-configuration", "/.well-known/jwks.json", "/authorize", "/token", "/userinfo", "/introspect", "/revoke", "/logout"];
+    if (resource(path, "/auth") || auth.includes(path)) return true;
+    const read = method === "GET" || method === "HEAD" || method === "OPTIONS";
+    if (resource(path, "/api/trust") || resource(path, "/api/config")) {
+        return read || method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
+    }
+    if (method === "POST") {
+        return path === "/api/nodes/register" || segment(path, "/api/nodes/", "/claim");
+    }
+    if (!read) return false;
+    const publicPaths = ["/", "/api/health", "/api/status", "/api/capabilities", "/api/events"];
+    if (publicPaths.includes(path) || segment(path, "/api/browser/sessions/", "/stream")) return true;
+    if (path.startsWith("/api/")) return false;
+    const assets = [".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".otf"];
+    for (const ext of assets) {
+        if (path.endsWith(ext)) return true;
+    }
+    return false;
+}
+
+export function route(path: string, method: string): string {
+    if (method === "GET") {
+        if (path === "/health") return "health";
+        if (path === "/v1/bundles/status") return "status";
+        if (path === "/v1/policy") return "policy";
+        if (path === "/.well-known/core-safety-keys.json") return "keys";
+    }
+    if (method === "POST" && (path === "/v1/moderate" || path === "/v1/moderations" || path === "/v1/evaluate")) return "moderate";
+    if (path.startsWith("/openai/v1/")) return "openai";
+    if (path.startsWith("/anthropic/v1/")) return "anthropic";
+    return fast(path, method) ? "fast" : "core";
+}
+
+export function payload(kind: string): string {
+    if (kind === "health") return "{\"ok\":true}";
+    return "{\"hash_index\":{\"loaded\":false,\"version\":null,\"last_verified_at\":null,\"source\":null,\"provider\":null,\"hash_count\":0},\"rulepack\":{\"loaded\":false,\"version\":null,\"last_verified_at\":null,\"source\":null,\"rule_count\":0,\"helpline_count\":0},\"offline_ready\":false}";
+}
+
+export interface Body {
+    object: boolean;
+    count: u32;
+    strings: boolean;
+}
+
+export function validate(path: string, body: Body): string {
+    if (!body.object) return "Invalid input";
+    if (path === "/v1/moderations" && (!body.strings || body.count < 1 || body.count > 128)) return "Expected text";
+    return "ok";
+}
+
+// Requests arrive as a list of texts. "true" means yes and "" means no.
+
+export function firstPart(path: string, prefix: string): string {
+    if (!path.startsWith(prefix)) return "";
+    return path.stripPrefix(prefix).split("/")[0] ?? "";
+}
+
+export function origin(route: string, openai: string, anthropic: string, core: string, service: string): string {
+    if (route === "openai") return openai === "" ? "https://api.openai.com" : openai;
+    if (route === "anthropic") return anthropic === "" ? "https://api.anthropic.com" : anthropic;
+    return core === "" ? service : core;
+}
+
+// Decide what to do with a request before reading its content. "stop" holds an
+// error status, or 0 to continue.
+export function requestPlan(route: string, path: string, method: string, encoding: string, upgrade: string, block: string, base: string, egress: boolean): string {
+    const provider = route === "openai" || route === "anthropic";
+    let stop = 0;
+    let message = "";
+    if (encoding !== "" && encoding !== "identity") {
+        stop = 415;
+        message = "Unsupported encoding";
+    } else if (route !== "moderate" && !provider && route !== "core" && route !== "fast") {
+        stop = 503;
+        message = "Unknown route";
+    } else if (route !== "moderate" && base === "") {
+        stop = 503;
+        message = "No upstream configured";
+    }
+    const upgrading = method === "GET" && upgrade.toLowerCase() === "websocket";
+    const skip = provider ? path === "/openai/v1/embeddings" : route === "fast" || upgrading;
+    const report = segment(path, "/api/nodes/", "/heartbeat") || segment(path, "/api/nodes/", "/complete");
+    const job = firstPart(path, "/api/jobs/");
+    let caller = "human";
+    if (report) {
+        caller = "worker";
+    } else if (path.includes("schedules")) {
+        caller = "schedule";
+    } else if (path.includes("bots") || path.includes("agents") || path.includes("connectors")) {
+        caller = "bot";
+    }
+    const name = provider ? route : (report ? "report" : (job !== "" ? "job" : "core"));
+    const id = job === "" ? "null" : JSON.stringify("job:" + job);
+    // Provider replies and job results are checked before the caller sees them. An
+    // upgrade header does not skip this. A real upgrade has no reply body.
+    const reply = provider ? !skip : job !== "" && method === "GET" && egress;
+    return `{"stop":${stop},"message":"${message}","provider":${provider},"skip":${skip},"upgrade":${upgrading},"http":${block === "http403"},"report":${report},"caller":"${caller}","route":"${name}","id":${id},"reply":${reply}}`;
+}
+
+export function contentDirection(tool: boolean, response: boolean): string {
+    return tool ? "tool" : (response ? "response" : "request");
+}
+
+// Uploaded and attached content can carry instructions from someone else.
+export function untrustedContent(mime: string, file: boolean): boolean {
+    const kind = mime.toLowerCase();
+    return file || kind.includes("multipart") || kind.includes("pdf") || kind.includes("octet-stream");
+}
+
+// Choose how to refuse a request and whether to pause the reporting job.
+export function denial(provider: boolean, http: boolean, stream: boolean, report: boolean, tool: boolean): string {
+    const style = !provider || http ? "http" : (stream ? "stream" : "json");
+    return `{"style":"${style}","pause":${report && tool}}`;
+}
+
+// Only Core Safety may set its own headers, so remove any that arrive.
+export function forgedHeaders(names: string[]): string {
+    return JSON.stringify(names.filter(name => name.toLowerCase().startsWith("x-core-safety-")));
+}
+
+// List the headers to remove and set before forwarding.
+export function forwardPlan(kind: string, upgrade: boolean, base: string, target: string, decision: string, categories: string[], id: string): string {
+    const drop: string[] = ["host"];
+    const provider = kind === "openai" || kind === "anthropic";
+    const handshake = kind === "upgrade";
+    if (provider) {
+        drop.push("cookie");
+        drop.push("proxy-authorization");
+    }
+    if (!handshake) drop.push("content-length");
+    if (!handshake && !upgrade) {
+        drop.push("connection");
+        drop.push("transfer-encoding");
+    }
+    const set: string[] = [];
+    if (!handshake) set.push("\"accept-encoding\":\"identity\"");
+    if (!provider) {
+        set.push(`"X-Core-Safety-Decision":${JSON.stringify(decision)}`);
+        set.push(`"X-Core-Safety-Categories":${JSON.stringify(categories.join(","))}`);
+        set.push(`"X-Core-Safety-Id":${JSON.stringify(id)}`);
+    }
+    const rest = provider ? target.stripPrefix("/" + kind) : target;
+    return `{"url":${JSON.stringify(base.stripSuffix("/") + rest)},"drop":${JSON.stringify(drop)},"set":{${set.join(",")}},"sign":${!provider}}`;
+}
+
+export function streamed(mime: string): boolean {
+    return mime.toLowerCase().includes("text/event-stream");
+}
+
+export function socketUpgrade(core: boolean, upgrade: string, method: string, url: string): boolean {
+    return core && upgrade.toLowerCase() === "websocket" && method === "GET" && url.startsWith("/");
+}
+
+// Check settings at startup. Return an error, or "" when they are valid.
+export function settingsError(mode: string, failMode: string, borderline: string, maxBytes: string, judge: string, judgeUrl: boolean, ai: boolean): string {
+    if ((mode !== "enforce" && mode !== "shadow") || (failMode !== "open" && failMode !== "closed")) return "Invalid policy";
+    if (borderline !== "allow_and_log" && borderline !== "review") return "Invalid borderline action";
+    if (maxBytes !== "") {
+        const limit = wholeOr(maxBytes, 0);
+        if (limit < 1 || limit > 9007199254740991) return "Invalid byte limit";
+    }
+    if (judge === "workers-ai") return ai ? "" : "Missing AI binding";
+    return judge !== "" && !judgeUrl ? "Missing judge URL" : "";
+}
+
+// Read one setting. An empty value counts as set, so a blank mode is an error.
+export function setting(env: string, name: string, fallback: string): string {
+    const value = member(env, name);
+    return value === "" ? fallback : textOf(value);
+}
+
+// Fill in the defaults and check the result. "env" holds the settings that are
+// present and "policy" is the policy file. "error" is "" when all are valid.
+export function settings(env: string, policy: string, maxBytes: string, ai: boolean): string {
+    const mode = setting(env, "mode", textOf(member(policy, "mode")));
+    const failMode = setting(env, "failMode", "closed");
+    const borderline = setting(env, "borderline", "allow_and_log");
+    const judge = setting(env, "judge", "");
+    const backend = setting(env, "backend", textOf(member(policy, ai ? "cloudflare" : "local")));
+    const egress = setting(env, "egress", "") !== "false";
+    const error = settingsError(mode, failMode, borderline, maxBytes, judge, setting(env, "judgeUrl", "") !== "", ai);
+    return `{"error":${JSON.stringify(error)},"mode":${JSON.stringify(mode)},"failMode":${JSON.stringify(failMode)},"borderlineAction":${JSON.stringify(borderline)},"judge":${JSON.stringify(judge)},"backend":${JSON.stringify(backend)},"egress":${egress}}`;
+}
+
+// Sizes in bytes and times in milliseconds. The judge time also covers its
+// network request. "event" limits the memory one stream event can use.
+export function limits(upload: u32): string {
+    return `{"upload":${upload},"event":1048576,"classifier":10000,"judge":3000}`;
+}
+
+// Require both bundle settings or neither.
+export function bundleSettings(dirSet: boolean, keySet: boolean, dir: string, key: string): string {
+    return (dirSet || keySet) && (dir === "" || key === "") ? "Set bundle directory and public key" : "";
+}

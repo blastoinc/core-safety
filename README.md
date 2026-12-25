@@ -11,7 +11,7 @@ Rules check English and Spanish, including common disguises. A pluggable safety 
 Use Node 20.19 or newer. This offline smoke test uses a small heuristic with limited coverage.
 
 ```sh
-npm install
+npm ci
 npm run build
 CORE_SAFETY_LAYER2_BACKEND=heuristic-local npm start
 ```
@@ -24,6 +24,30 @@ curl localhost:8787/v1/moderations -d '{"input":["Draft an invoice","Explain enc
 ```
 
 Read `allowed` for the traffic decision and `proposed` for what the policy detected. Use [the API guide](docs/api.md) for traces, conversations and files.
+
+## Build and run the Blasto Worker
+
+The Worker and Node gateway use the checked-in `generated/blasto/program.wasm`. Blasto handles routing, text cleanup, rules, upload text, model and judge replies, decisions, bundle checks, refusals and settings. TypeScript handles HTTP, streams, storage, bindings, signing, Unicode tables and JSON parsing. The public [HTTP contract](docs/http-contract.json) applies to both runtimes.
+
+With Node 20.19 or newer, run `npm ci`, `npm run build` and `npm test`. These commands use the committed module without a compiler. To try the Worker locally with the limited offline classifier, run
+
+```sh
+npx wrangler dev --local --var CORE_SAFETY_LAYER2_BACKEND:heuristic-local
+```
+
+Use the examples above or run `curl localhost:8787/health`. The health response is `{"ok":true}`.
+
+To change the Blasto source, install Rust with rustup and put the Blasto compiler on your path or set `BLASTO_BIN` to its executable. The scripts use `BLASTO_BIN` first, then `blasto` on your path.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+rustup target add wasm32-wasip1
+npm run test:blasto
+npm run build:blasto
+npm test
+```
+
+Commit the rebuilt module with changes under `blasto/`. The batch validation tests use the examples in `spec/core-safety.blasto.json`. Keep them in sync with `.blastospec` and run `blasto spec check .blastospec`.
 
 ## Configure the Blasto Core front door
 

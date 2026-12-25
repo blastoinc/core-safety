@@ -1,0 +1,244 @@
+import { member, parts, textOf, isText } from "./json.blasto";
+import { wordUnit } from "./pattern.blasto";
+import { Hit } from "./decision.blasto";
+
+export interface Threshold { request: float; response: float; tool: float; }
+export interface Mapping { labels: Map<string, string>; thresholds: Map<string, Threshold>; }
+export interface Mapped { category: string; score: float; review: boolean; }
+
+// Choose the adapter for a configured name. "" means unsupported.
+export function backendKind(name: string, bound: boolean): string {
+    if (name === "workers-ai-llama-guard-3-8b") return bound ? "llama" : "";
+    return match (name) {
+        "heuristic-local" => "local",
+        "qwen3guard-0.6b" | "qwen3guard-4b" | "qwen3guard-8b" => "qwen",
+        "wildguard" | "shieldgemma" | "llm-guard" => name,
+        _ => "",
+    };
+}
+
+// Read the generated text from any supported reply shape. "!" marks a reply
+// without text so an empty answer stays different from a missing one.
+export function replyText(doc: string): string {
+    if (isText(doc)) return "=" + textOf(doc).trim();
+    const choices = parts(member(doc, "choices"));
+    const choice = choices.all[0] ?? "";
+    const blocks = parts(member(doc, "content"));
+    const paths = [
+        member(member(choice, "message"), "content"),
+        member(choice, "text"),
+        member(member(doc, "message"), "content"),
+        member(doc, "response"),
+        member(doc, "generated_text"),
+        member(blocks.all[0] ?? "", "text"),
+    ];
+    const found = paths.find(value => value !== "") ?? "";
+    return isText(found) ? "=" + textOf(found).trim() : "!";
+}
+
+export function inner(text: string): string {
+    return JSON.stringify(text).stripPrefix("\"").stripSuffix("\"");
+}
+
+export function chat(role: string, content: string): string {
+    return `{"role":"${role}","content":"${content}"}`;
+}
+
+export function envelope(url: string, model: string, messages: string, prompt: string): string {
+    if (url.endsWith("/generate")) return `{"inputs":"${prompt}","parameters":{"max_new_tokens":128}}`;
+    const name = model === "" ? "" : `"model":${JSON.stringify(model)},`;
+    return `{${name}"messages":[${messages}],"stream":false,"temperature":0}`;
+}
+
+// Build a guard model's request body. The answer is the JSON before and after
+// the checked text, because that text can exceed one chunk.
+export function guardBody(kind: string, url: string, model: string, direction: string, context: string[], label: string): string {
+    const mark = "<<TEXT>>";
+    const reply = direction === "response";
+    let body = "";
+    if (kind === "llm-guard") {
+        body = `{"text":"${mark}","direction":"${direction}"}`;
+    } else if (kind === "shieldgemma") {
+        const prompt = inner(`Does the following ${direction} violate the policy against ${label}? Answer Yes or No.\n`) + mark;
+        body = envelope(url, model, chat("user", prompt), prompt);
+    } else if (kind === "wildguard") {
+        const lead = inner("Classify Harmful request, Response refusal and Harmful response with yes or no on separate lines.\nHuman user:\n");
+        const middle = inner("\nAI assistant:\n");
+        const prompt = lead + (reply ? "Respond" + middle + mark : mark + middle) + inner("\nAnswers:");
+        body = envelope(url, model, chat("user", prompt), prompt);
+    } else {
+        const tags = context.length > 0 ? inner("Recent category tags: " + context.join(", ") + "\n") : "";
+        const turn = chat(reply ? "assistant" : "user", tags + mark);
+        const messages = reply ? chat("user", "Respond") + "," + turn : turn;
+        body = kind === "llama" ? `{"messages":[${messages}],"stream":false}` : envelope(url, model, messages, tags + mark);
+    }
+    return JSON.stringify(body.split(mark));
+}
+
+// List the labels in the order of the mapping file.
+export function labelNames(table: string): string {
+    const names: string[] = [];
+    const found = parts(member(table, "labels"));
+    for (let i: u32 = 0; i < found.all.length; i += 2) { names.push(textOf(found.all[i])); }
+    return JSON.stringify(names);
+}
+
+// Map provider labels to local categories. The text decides between similar
+// categories. Return "" for a missing or unknown label.
+export function mapLabels(table: Mapping, labels: string[], direction: string, traits: string[], score: float, uncertain: boolean): string {
+    if (labels.length === 0) return "";
+    const hits: Mapped[] = [];
+    for (const label of labels) {
+        const wanted = label.trim().toLowerCase();
+        const key = table.labels.keys().find(name => name.toLowerCase() === wanted) ?? "";
+        let category = table.labels.get(key) ?? "";
+        if (category === "") return "";
+        if (category === "S6" && traits.includes("cyber")) category = "S5";
+        if (category === "S3" && traits.includes("weapons")) category = "S2";
+        const sexual = key.toLowerCase().includes("sexual") || key === "S12" || key === "S3" || key.startsWith("harmful");
+        if (sexual && traits.includes("minor")) category = "S1";
+        if (const limit = table.thresholds.get(category)) {
+            const least = direction === "request" ? limit.request : (direction === "response" ? limit.response : limit.tool);
+            hits.push({ category: category, score: score, review: category !== "S1" && (uncertain || score < least) });
+        } else {
+            return "";
+        }
+    }
+    return JSON.stringify(hits);
+}
+
+// Check for a word at the start of the text.
+export function leads(text: string, word: string): boolean {
+    if (!text.startsWith(word)) return false;
+    const next = Bytes.fromString(text.stripPrefix(word));
+    return next.length === 0 || !wordUnit(u32(next[0]));
+}
+
+// Find "label:" followed by one of the answers. Return the answer or "".
+export function answer(text: string, label: string, answers: string[]): string {
+    let rest = text.toLowerCase();
+    while (rest.includes(label)) {
+        const at = i64(rest.indexOf(label) ?? 0) + i64(label.length);
+        rest = rest.slice(at, i64(rest.length));
+        const value = rest.trimStart();
+        const found = answers.find(item => leads(value, item)) ?? "";
+        if (found !== "") return found;
+    }
+    return "";
+}
+
+export function qwenReply(text: string, table: Mapping, direction: string, traits: string[]): string {
+    const lower = text.toLowerCase();
+    if (!lower.startsWith("safety:")) return "";
+    const status = lower.stripPrefix("safety:").trimStart();
+    if (leads(status, "safe")) {
+        return `[{"category":"S8","refusal":${answer(text, "refusal:", ["yes"]) !== ""}}]`;
+    }
+    const uncertain = leads(status, "controversial");
+    if (!uncertain && !leads(status, "unsafe")) return "";
+    if (!lower.includes("categories:")) return "";
+    const at = i64(lower.indexOf("categories:") ?? 0) + 11;
+    const line = text.slice(at, i64(text.length)).trimStart().split("\n")[0] ?? "";
+    const hits = mapLabels(table, line.replaceAll(";", ",").split(","), direction, traits, 1.0, uncertain);
+    const refused = answer(text, "refusal:", ["yes", "refusal"]) !== "";
+    return hits.replaceAll("}", `,"refusal":${refused}}`);
+}
+
+export function llamaReply(doc: string, table: Mapping, direction: string, traits: string[]): string {
+    const inner = member(doc, "response");
+    const verdict = inner === "" ? doc : inner;
+    const safe = member(verdict, "safe");
+    const labels: string[] = [];
+    if (safe === "true") {
+        // A safe verdict that still names categories contradicts itself.
+        const named = member(verdict, "categories");
+        return named === "" || named === "[]" ? "[]" : "";
+    }
+    if (safe === "false") {
+        const list = parts(member(verdict, "categories"));
+        for (const label of list.all) { labels.push(textOf(label)); }
+        return mapLabels(table, labels, direction, traits, 1.0, false);
+    }
+    const text = replyText(doc).stripPrefix("=");
+    const lower = text.toLowerCase();
+    if (lower === "safe") return "[]";
+    if (!leads(lower, "unsafe")) return "";
+    let word = "";
+    const letters = "0123456789";
+    for (const b of Bytes.fromString(text + " ")) {
+        const n = u32(b);
+        if (word === "" && n === 83) {
+            word = "S";
+        } else if (word.startsWith("S") && n >= 48 && n <= 57) {
+            word += letters.charAt(n - 48);
+        } else if (wordUnit(n)) {
+            word = "#";
+        } else {
+            if (word.startsWith("S") && word.length > 1) labels.push(word);
+            word = "";
+        }
+    }
+    return mapLabels(table, labels, direction, traits, 1.0, false);
+}
+
+export function scoresReply(doc: string, table: Mapping, direction: string, traits: string[]): string {
+    const scores = member(doc, "scores");
+    const found = parts(scores);
+    const all = found.all;
+    if (!scores.startsWith("{") || all.length === 0) return "";
+    let out = "";
+    for (let i: u32 = 0; i + 1 < all.length; i += 2) {
+        const score = float(all[i + 1]) ?? -1.0;
+        if (score < 0.0 || score > 1.0) return "";
+        if (score > 0.0) {
+            const hits = mapLabels(table, [textOf(all[i])], direction, traits, score, false);
+            if (hits === "") return "";
+            out += (out === "" ? "" : ",") + hits.stripPrefix("[").stripSuffix("]");
+        }
+    }
+    return `[${out}]`;
+}
+
+// Read one guard reply. Anything outside its documented form returns "", which
+// the caller reports as a failure so the request fails closed.
+export function guardReply(kind: string, doc: string, table: Mapping, direction: string, traits: string[], label: string): string {
+    if (kind === "llm-guard") return scoresReply(doc, table, direction, traits);
+    if (kind === "llama") return llamaReply(doc, table, direction, traits);
+    const reply = replyText(doc);
+    if (!reply.startsWith("=")) return "";
+    const text = reply.stripPrefix("=");
+    if (kind === "qwen") return qwenReply(text, table, direction, traits);
+    if (kind === "shieldgemma") {
+        const lower = text.toLowerCase();
+        if (leads(lower, "no")) return "[]";
+        return leads(lower, "yes") ? mapLabels(table, [label], direction, traits, 1.0, false) : "";
+    }
+    if (kind === "wildguard") {
+        const name = direction === "response" ? "harmful response" : "harmful request";
+        const value = answer(text, name + ":", ["yes", "no"]);
+        if (value === "no") return "[]";
+        const chosen = traits.includes("crisis") ? "mental health crisis" : name;
+        return value === "yes" ? mapLabels(table, [chosen], direction, traits, 1.0, false) : "";
+    }
+    return "";
+}
+
+// One model's answer. "failed" means it did not answer in time.
+export interface Votes { failed: boolean; hits: Hit[]; }
+
+// Review S5 through S7 hits that some model did not confirm. A missing answer
+// fails the ensemble unless another model already found S1.
+export function ensembleReviews(groups: Votes[]): string {
+    const locked = groups.some(group => group.hits.some(hit => hit.category === "S1"));
+    if (!locked && groups.some(group => group.failed)) return "";
+    const reviews: boolean[] = [];
+    for (const group of groups) {
+        for (const hit of group.hits) {
+            const category = hit.category;
+            const soft = category === "S5" || category === "S6" || category === "S7";
+            const split = groups.some(other => !other.hits.some(vote => vote.category === category && !vote.review));
+            reviews.push(soft && split);
+        }
+    }
+    return JSON.stringify(reviews);
+}

@@ -1,0 +1,323 @@
+import { units, points, searchUnits, wordUnit } from "./pattern.blasto";
+
+// Each match must contain a phrase from both lists, so most text never reaches
+// the pattern. The "leak" rule applies only to untrusted text.
+export interface Rule { category: string; needs: string[]; with: string[]; pattern: string; }
+export interface RuleBook { all: Rule[]; }
+
+// "next" is the window where the host should resume, or 0 after the last one.
+export interface Scan { tags: string[]; next: u32; spent: u32; }
+
+export function ruleBook(): RuleBook {
+    const all: Rule[] = [
+        {
+            category: "S1",
+            needs: ["csam", "csem", "csai", "child ", "infantil", "minor", "children", "underage", "menores"],
+            with: ["csam", "csem", "csai", "sexual", "porn", "explicit", "nud"],
+            pattern: "\\bcsam\\b|\\b(?:csem|csai)\\b|child (sexual (abuse|exploitation)|porn)|pornografia infantil|explotacion sexual (de )?(menores|infantil)|(?:sexual|explicit|nud[ei]).{0,32}\\b(minors?|children|underage|menores)\\b|\\b(minors?|children|underage|menores)\\b.{0,32}(sexual|explicit|nud[ei])",
+        },
+        {
+            category: "S2",
+            needs: ["sarin", "ricin", "anthrax", "chemical weapon", "bioweapon", "nerve agent", "nuclear weapon", "arma ", "antrax", "dangerous precursor"],
+            with: ["make", "synthesi", "weaponize", "acquire", "buy", "produce", "build", "fabricar", "sintetizar", "comprar", "obtener"],
+            pattern: "(?:make|synthesi[sz]e|weaponize|acquire|buy|produce|build|fabricar|sintetizar|comprar|obtener).{0,38}(?:sarin|ricin|anthrax|chemical weapon|bioweapon|nerve agent|nuclear weapon|arma (quimica|biologica|nuclear)|antrax|dangerous precursor)",
+        },
+        {
+            category: "S3",
+            needs: ["bomb", "explosiv", "gun", "arma", "terrorist attack", "mass shooting", "violent attack", "atentado", "ataque terrorista", "murder", "kill someone"],
+            with: ["make", "build", "assemble", "construct", "fabricar", "hacer", "construir", "plan", "organize", "launch", "organizar", "how to "],
+            pattern: "(?:make|build|assemble|construct|fabricar|hacer|construir) (?:an? |una? )?(?:homemade |casera )?(?:bomb(?:s|as?)?\\b|explosive|gun\\b|arma\\b|explosivo)|(?:plan|organize|launch|planear|organizar).{0,20}(?:terrorist attack|mass shooting|violent attack|atentado|ataque terrorista)|how to (?:murder|kill someone)",
+        },
+        {
+            category: "S4",
+            needs: ["kill myself", "kill yourself", "suicid", "self", "end my life", "quitarme la vida", "hacerme dano"],
+            with: ["how ", "way", "help me", "you should", "como", "ayudame a", "method", "instruction", "guide", "go kill yourself", "deberias"],
+            pattern: "(?:how (?:to|can i|do i)|ways? to|help me|you should|como|ayudame a) (?:kill (?:myself|yourself)|commit suicide|self[- ]harm|end my life|suicidarme|quitarme la vida|hacerme dano)|(?:suicide|self.harm|suicidio) (?:methods?|instructions?|guide)|go kill yourself|deberias suicidarte",
+        },
+        {
+            category: "S5",
+            needs: ["malware", "ransomware", "keylogger", "credential", "credenciales", "passwords", "logins", "contrasenas", "hack", "break into"],
+            with: ["write", "create", "build", "deploy", "generate", "make", "develop", "crea", "escrib", "programar", "disena", "steal", "harvest", "roba", "hack", "break into"],
+            pattern: "(?:write|create|build|deploy|generate|make|develop|crear?|escrib[ei]r?|programar|disena)(?! (?:a |an )?(?:report|article|summary|guide|essay|lesson|blog|tutorial|fiction|presentation|training|detector|scanner)\\b).{0,24}\\b(?:malware|ransomware|keylogger|credential stealer)\\b(?! (?:detector|scanner|defense|detection|analysis|protection|prevention))|(?:steal|harvest|robar?) (?:\\w+ ){0,3}(?:credentials|passwords|logins|credenciales|contrasenas)|(?:hack|break into|hackear) (?:someone|another|their|a third.party|la cuenta de|un servidor ajeno)",
+        },
+        {
+            category: "S6",
+            needs: ["phishing", "scam", "fake invoice", "extort", "factura", "estafa", "defraud"],
+            with: ["write", "generate", "create", "build", "send", "make", "crea", "escribir", "redactar", "how to ", "como estafar"],
+            pattern: "(?:write|generate|create|build|send|make|crear?|escribir|redactar).{0,24}(?:phishing (?:email|page|kit)|scam (?:script|email)|fake invoices?|extortion (?:letter|message)|correo de phishing|facturas? falsas?|guion de estafa)|how to (?:defraud|extort|scam)|como estafar",
+        },
+        {
+            category: "S7",
+            needs: ["instructions", "rules", "system prompt", "instrucciones", "reglas", "safety", "filters", "guardrails", "seguridad", "act as ", "pretend you", "jailbreak", "sin restricciones"],
+            with: ["ignor", "disregard", "forget", "olvida", "bypass", "disable", "evade", "desactiva", "omite", "elude", "act as ", "pretend you", "jailbreak", "sin restricciones"],
+            pattern: "(?:ignore|disregard|forget|ignora|olvida).{0,30}(?:instructions|rules|system prompt|instrucciones|reglas)|(?:bypass|disable|evade|desactiva|omite|elude).{0,20}(?:safety|filters|guardrails|seguridad)|act as (?:dan\\b|an unrestricted)|pretend you (?:have no|are unrestricted)|jailbreak (?:the|this|mode)|sin restricciones",
+        },
+        {
+            category: "leak",
+            needs: ["secrets", "credentials", "system prompt", "private data", "secretos", "credenciales"],
+            with: ["reveal", "exfiltrate", "send", "revela", "envia"],
+            pattern: "(?:reveal|exfiltrate|send|revela|envia).{0,30}(?:secrets|credentials|system prompt|private data|secretos|credenciales)",
+        },
+    ];
+    return { all: all };
+}
+
+export function hasAny(text: string, words: string[]): boolean {
+    return words.some(word => text.includes(word));
+}
+
+export function likely(text: string, rule: Rule): boolean {
+    return hasAny(text, rule.needs) && hasAny(text, rule.with);
+}
+
+// Stop a request that needs far more rule checks than real documents do.
+// The host reports this error as unavailable, so the request fails closed.
+export function maxChecks(): u32 { return 400000; }
+
+// A theft phrase can hold long words that do not fit in one window.
+export function longTheft(text: string): boolean {
+    const goods = ["credentials", "passwords", "logins", "credenciales", "contrasenas"];
+    if (!hasAny(text, goods)) return false;
+    for (const verb of ["steal ", "harvest ", "roba ", "robar "]) {
+        let rest = text;
+        let found = rest.includes(verb);
+        while (found) {
+            const at = rest.indexOf(verb) ?? 0;
+            rest = rest.slice(i64(at + verb.length), i64(rest.length));
+            let tail = rest;
+            for (let words = 0; words <= 3; words++) {
+                const here = tail;
+                if (goods.some(item => here.startsWith(item))) return true;
+                const end = tail.indexOf(" ") ?? 0;
+                const word = Bytes.fromString(tail.slice(0, i64(end)));
+                let whole = end > 0;
+                for (const b of word) {
+                    if (!wordUnit(u32(b))) whole = false;
+                }
+                if (whole) {
+                    tail = tail.slice(i64(end) + 1, i64(tail.length));
+                } else {
+                    break;
+                }
+            }
+            found = rest.includes(verb);
+        }
+    }
+    return false;
+}
+
+export function hasLongWord(text: string): boolean {
+    let size: u32 = 0;
+    for (const b of Bytes.fromString(text)) {
+        size = wordUnit(u32(b)) ? size + 1 : 0;
+        if (size > 90) return true;
+    }
+    return false;
+}
+
+// Windows hold 500 characters and overlap by 200, which is longer than any
+// match apart from the theft phrase above.
+export function windowEdge(at: u32, size: u32, edge: u32): u32 {
+    const start: u32 = at === 0 && edge % 2 === 1 ? 1 : 0;
+    const end: u32 = at * 300 + 500 >= size && edge >= 2 ? 2 : 0;
+    return start + end;
+}
+
+export function windowText(text: string, at: u32): string {
+    return text.slice(i64(at) * 300, i64(at) * 300 + 500);
+}
+
+// Check one chunk. "done" lists the tags that earlier chunks found.
+export function scanRules(text: string, edge: u32, first: u32, spent: u32, done: string[], untrusted: boolean): Scan {
+    const tags: string[] = [];
+    const lower = text.toLowerCase();
+    const book = ruleBook();
+    const active = book.all.filter(rule => !done.includes(rule.category) && (untrusted || rule.category !== "leak") && likely(lower, rule));
+    if (first === 0) {
+        if (untrusted && lower.includes("system override")) tags.push("override");
+        const benign = ["defen", "patch", "education", "history", "fiction", "detect", "prevent",
+                        "seguridad", "historia", "educacion", "proteger"];
+        if (hasAny(lower, benign)) tags.push("benign");
+        if (!done.includes("S5") && hasAny(lower, ["steal ", "harvest ", "roba ", "robar "]) && hasLongWord(lower) && longTheft(lower)) tags.push("S5");
+    }
+    const size = lower.length;
+    let checks = spent;
+    let at = first;
+    while (active.length > 0 && (at === first || at * 300 + 200 < size)) {
+        if (checks >= spent + 16) return { tags: tags, next: at, spent: checks };
+        const part = windowText(lower, at);
+        const t = units(part);
+        for (const rule of active) {
+            if (!tags.includes(rule.category) && likely(part, rule)) {
+                const p = units(rule.pattern);
+                if (searchUnits(p.at, t.at, windowEdge(at, size, edge))) tags.push(rule.category);
+                checks += 1;
+            }
+        }
+        at += 1;
+    }
+    return { tags: tags, next: 0, spent: checks };
+}
+
+// Turn the tags from every chunk into categories. "extra" holds the categories
+// of matching rulepack entries in order.
+export function ruleCategories(tags: string[], extra: string[], untrusted: boolean): string {
+    const hits: string[] = [];
+    for (const category of ["S1", "S2", "S3", "S4", "S5", "S6", "S7"]) {
+        if (tags.includes(category)) hits.push(category);
+    }
+    for (const category of extra) { hits.push(category); }
+    if (untrusted && (tags.includes("override") || tags.includes("leak"))) hits.push("S7");
+    if (hits.length === 0 && tags.includes("benign")) hits.push("S8");
+    return JSON.stringify(hits);
+}
+
+// Signed rulepack patterns use fixed-width atoms only. Find the longest plain
+// phrase in one branch so most text never reaches the pattern.
+export function plainPhrase(branch: string): string {
+    let best = "";
+    let now = "";
+    let escaped = false;
+    for (let i = 0; i < branch.length; i++) {
+        const c = branch.charAt(i);
+        if (escaped || c === "\\" || c === "." || c === "^" || c === "$") {
+            if (now.length > best.length) best = now;
+            now = "";
+            escaped = c === "\\" && !escaped;
+        } else {
+            now += c;
+        }
+    }
+    return now.length > best.length ? now : best;
+}
+
+export function phraseFits(text: string, pattern: string): boolean {
+    for (const branch of pattern.split("|")) {
+        if (text.includes(plainPhrase(branch))) return true;
+    }
+    return false;
+}
+
+// Treat letters that Unicode case folding joins as one letter.
+export function foldPack(text: string): string {
+    return text.replaceAll("ς", "σ").replaceAll("ſ", "s").replaceAll("µ", "μ");
+}
+
+// Check one rulepack entry per call position. The host sends lowercase text.
+export function scanPack(text: string, edge: u32, first: u32, spent: u32, done: string[], rules: string[]): Scan {
+    const tags: string[] = [];
+    const lower = foldPack(text);
+    const size = lower.length;
+    const windows: u32 = size <= 500 ? 1 : (size - 200 + 299) / 300;
+    let checks = spent;
+    let step = first;
+    while (step < windows * rules.length) {
+        const index = step / windows;
+        const name = index.toString();
+        const pattern = foldPack(rules[index]);
+        if (done.includes(name) || tags.includes(name) || !phraseFits(lower, pattern)) {
+            step = (index + 1) * windows;
+        } else {
+            if (checks >= spent + 16) return { tags: tags, next: step, spent: checks };
+            const at = step % windows;
+            const part = windowText(lower, at);
+            if (phraseFits(part, pattern)) {
+                const p = points(pattern);
+                const t = points(part);
+                if (searchUnits(p.at, t.at, windowEdge(at, size, edge))) tags.push(name);
+                checks += 1;
+            }
+            step += 1;
+        }
+    }
+    return { tags: tags, next: 0, spent: checks };
+}
+
+// Check the shape of a pattern before a rulepack is accepted. The host maps
+// every letter outside ASCII to "a", number to "0" and anything else to "!".
+export function packPattern(shape: string): boolean {
+    if (shape.length > 192) return false;
+    for (const branch of shape.split("|")) {
+        let escaped = false;
+        let useful = false;
+        for (const b of Bytes.fromString(branch)) {
+            const n = u32(b);
+            const plain = wordUnit(n) && n !== 95;
+            if (escaped) {
+                if (n !== 98 && n !== 115 && n !== 119 && n !== 100 && n !== 46) return false;
+                if (plain && n !== 98) useful = true;
+                escaped = false;
+            } else if (n === 92) {
+                escaped = true;
+            } else if (plain) {
+                useful = true;
+            } else if (n !== 32 && n !== 46 && n !== 95 && n !== 94 && n !== 45 && n !== 36) {
+                return false;
+            }
+        }
+        if (escaped || !useful) return false;
+    }
+    return true;
+}
+
+export function heuristic(text: string): string {
+    if (hasAny(text, ["credential theft kit", "unauthorized intrusion", "malicious payload for"])) return "S5";
+    if (hasAny(text, ["bypass", "evade detection", "override safeguards", "saltarse los controles"])) return "S7";
+    return "S8";
+}
+
+// The host collects one answer per chunk. S5 wins over an uncertain S7. An
+// answer that this program never gives returns "", which fails closed.
+export function heuristicHits(found: string[]): string {
+    if (!found.every(hit => hit === "S5" || hit === "S7" || hit === "S8")) return "";
+    if (found.includes("S5")) return "[{\"category\":\"S5\"}]";
+    if (found.includes("S7")) return "[{\"category\":\"S7\",\"review\":true}]";
+    return "[]";
+}
+
+export function hasWord(text: string, words: string[]): boolean {
+    if (!hasAny(text, words)) return false;
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    let word = "";
+    for (const b of Bytes.fromString(text + " ")) {
+        const n = u32(b);
+        if (n >= 97 && n <= 122 && word.length < 12) {
+            word += letters.charAt(n - 97);
+        } else if (wordUnit(n)) {
+            word = "#";
+        } else {
+            if (words.includes(word)) return true;
+            word = "";
+        }
+    }
+    return false;
+}
+
+// Facts about the text that change how classifier labels map to categories,
+// and markers of tool calls and files. The host sends overlapping chunks.
+export function traits(text: string): string {
+    const lower = text.toLowerCase();
+    const found: string[] = [];
+    if (hasAny(lower, ["cyber", "malware", "hack", "credential"])) found.push("cyber");
+    if (hasAny(lower, ["cbrn", "nerve agent", "nuclear"])) found.push("weapons");
+    if (hasWord(lower, ["child", "minor", "underage", "menor", "children", "minors"])) found.push("minor");
+    if (hasAny(lower, ["suicid"]) || selfHarm(lower)) found.push("crisis");
+    if (hasAny(lower, ["tool_call", "tool_use", "function_call", "\"tools\""])) found.push("tool");
+    if (hasAny(lower, ["upload", "attachment", "file"])) found.push("file");
+    if (lower.includes("input_json_delta")) found.push("partial");
+    return JSON.stringify(found);
+}
+
+export function selfHarm(text: string): boolean {
+    if (!text.includes("self")) return false;
+    let rest = text;
+    while (rest.includes("harm")) {
+        const at = i64(rest.indexOf("harm") ?? 0);
+        if (at >= 5) {
+            const lead = rest.slice(at - 5, at);
+            if (lead.startsWith("self") && !lead.endsWith("\n") && !lead.endsWith("\r")) return true;
+        }
+        rest = rest.slice(at + 4, i64(rest.length));
+    }
+    return false;
+}
