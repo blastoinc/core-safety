@@ -155,6 +155,9 @@ def blasto_routes(text):
         method = m.group(1).upper()
         for p in blasto_strings(m.group(2), PATH_VALUE):
             yield "" if method == "ROUTE" else method, p
+    # A method and a path together in one string literal
+    for m in re.finditer(QUOTE + "(" + METHODS + r") (/(?:api|v1)/[^\"'\x60\s]*)", code):
+        yield m.group(1), m.group(2)
     for p in blasto_values(code, PATH_SUBJECT, PATH_VALUE):
         yield "", p
     # path.startsWith("/x/") and the gateway helper firstPart(path, "/x/")
@@ -177,15 +180,19 @@ def code_routes(root):
     for file in walk(root):
         text = read(file) or ""
         rel = str(file.relative_to(root))
+        # The scans below read raw text, so a commented-out route would count. blasto_routes drops comments.
+        # A .blasto gateway also serves paths outside /api and /v1, such as /health.
+        if file.suffix == ".blasto":
+            for method, p in blasto_routes(text):
+                routes.setdefault((method + " " if method else "") + norm(p), rel)
+            continue
         dart = file.suffix == ".dart"
-        blasto = file.suffix == ".blasto"
 
         def add(method, p):
             full = p
             if dart and not re.match(r"^/(api|v1)/", full):
                 full = "/api" + full
-            # A .blasto gateway also serves paths outside /api and /v1, such as /health.
-            if not blasto and not re.match(r"^/(api|v1)/", full):
+            if not re.match(r"^/(api|v1)/", full):
                 return
             key = (method + " " if method else "") + norm(full)
             routes.setdefault(key, rel)
@@ -194,9 +201,6 @@ def code_routes(root):
             add(m.group(1), m.group(2))
         for m in re.finditer(r"(?:pathname|path|url\.pathname)\s*===?\s*[\"'](/(?:api|v1)/[^\"']*)[\"']", text):
             add("", m.group(1))
-        if blasto:
-            for method, p in blasto_routes(text):
-                add(method, p)
         if dart:
             pattern = r"(?:request|_call|_list)\(\s*(['\"])(/[A-Za-z](?:[^'\"$]|" + INTERP + r")*)\1([^)]*)"
             for m in re.finditer(pattern, text):

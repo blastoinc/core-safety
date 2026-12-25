@@ -102,6 +102,22 @@ class Enforcement(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("/admin (blasto/app.blasto) is not listed", output)
 
+    def test_code_routes_ignores_commented_out_blasto_routes(self):
+        self.write("blasto/app.blasto", """
+// path === "/api/retired"
+// "GET /api/retired-method"
+/* if (path === "/v1/retired") return "old";
+   "POST /v1/retired-method" */
+if (path === "/health") return "health"; // path == "/api/retired-trailing"
+""")
+        self.assertEqual(coverage.code_routes(self.root), {"/health": "blasto/app.blasto"})
+        code, output = self.check()
+        self.assertEqual(code, 0, output)
+
+    def test_code_routes_keeps_live_blasto_routes(self):
+        self.write("blasto/app.blasto", 'if (path === "/api/a") {}\nif (route === "GET /api/b/{id}") {}')
+        self.assertEqual(set(coverage.code_routes(self.root)), {"/api/a", "GET /api/b/{}"})
+
     def test_fails_on_a_missing_command(self):
         self.write("spec/app.blastospec", '{"GET": ["/health"], "note": "async"}')
         self.write("blasto/app.blasto", 'return ["sync"].includes(action);')
