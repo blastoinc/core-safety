@@ -88,10 +88,15 @@ export function engine(o: Options = {}) {
       }
     }
     const turn = signals(decoded);
-    const past =
-      input.id && !input.frontier && match === null && !found.includes("S1")
-        ? await deadline(track(store, input.id, turn), timeout)
-        : undefined;
+    const tracked = yes(
+      runBlasto(
+        "turn-needed",
+        list([flag(input.id), flag(match !== null), JSON.stringify(found), flag(input.frontier)]),
+      ),
+    );
+    const past = tracked
+      ? await deadline(track(store, input.id as string, turn), timeout)
+      : undefined;
     // Check the original text because normalization can turn punctuation into letters.
     const hasContent = /[^\s\p{P}]/u.test(input.text);
     const triage = ask<{ rules: Category[]; flags: string[]; classify: boolean }>(

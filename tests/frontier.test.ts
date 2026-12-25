@@ -212,6 +212,18 @@ it("still blocks S1 rule and hash matches for frontier models", async () => {
   for (const { service: upstream } of [{ service }, matched, offline])
     expect(upstream.fetch).not.toHaveBeenCalled();
 });
+it("tracks a conversation only when the request is not for a frontier model", async () => {
+  const store = { get: vi.fn(async () => []), set: vi.fn(async () => {}) };
+  const { app } = gateway(undefined, { store, backend: local });
+  const send = async (body: object) =>
+    (await app.fetch(post({ prompt: "history of malware", ...body }, {}, "/api/jobs/42"))).status;
+  expect(await send({ provider: "anthropic", model: "claude-sonnet-4-5" })).toBe(200);
+  expect(store.get).not.toHaveBeenCalled();
+  expect(store.set).not.toHaveBeenCalled();
+  expect(await send({ provider: "ollama", model: "llama3" })).toBe(200);
+  expect(store.get).toHaveBeenCalledOnce();
+  expect(store.set).toHaveBeenCalledOnce();
+});
 it("keeps screening the provider proxies and the moderation API", async () => {
   const send = vi.fn(async () => new Response("ok"));
   vi.stubGlobal("fetch", send);

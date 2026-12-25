@@ -1,7 +1,7 @@
 import { Evidence, Layers, Hit, combine, score, severity, resolve, triage, needsJudge, settle, helpline, supportText } from "./decision.blasto";
 import { normalize, decodeStep, wordsStep, refineStep, dropTags, joinLetters, backward, rotate } from "./normalizer.blasto";
 import { scanRules, scanPack, maxChecks, ruleCategories, overridePattern, packPattern, heuristic, heuristicHits, traits } from "./rules.blasto";
-import { turnSignals, nextTurn, turnWindow } from "./turns.blasto";
+import { turnSignals, needsTurns, nextTurn, turnWindow } from "./turns.blasto";
 import { flattenStep, flattenAll, member, textOf, onlyFields } from "./json.blasto";
 import { matches } from "./pattern.blasto";
 import { maxUpload, printable, uploadKind, htmlStep, pdfStep, pdfString } from "./upload.blasto";
@@ -77,6 +77,11 @@ function main(op: string, value: string, option: string, @stdin input: string): 
         const found: string[] = JSON.parse(a[0]);
         const flags: string[] = JSON.parse(a[1]);
         console.log(triage(found, flags, a[2] === "true", a[3], a[4], a[5] === "true", a[6] === "true", a[7] === "true"));
+    }
+    if (op === "turn-needed") {
+        const a: string[] = JSON.parse(value);
+        const found: string[] = JSON.parse(a[2]);
+        console.log(needsTurns(a[0] === "true", a[1] === "true", found, a[3] === "true"));
     }
     if (op === "turn") {
         const context: string[] = JSON.parse(value);
@@ -352,6 +357,19 @@ test(packPattern("\\bblue marker\\b") === true);
 test(packPattern("\\1") === false);
 test(turnSignals("history of malware. now deploy it") === `{"topics":["S5"],"escalates":true,"prior":"S5"}`);
 test(turnSignals("step-by-step instructions") === `{"topics":[],"escalates":true,"prior":""}`);
+
+function tracked(conversation: boolean, matched: boolean, hits: string, frontier: boolean): boolean {
+    return needsTurns(conversation, matched, hits.split(",").filter(hit => hit !== ""), frontier);
+}
+
+test(tracked(true, false, "", false) === true);
+test(tracked(true, false, "S5,S7", false) === true);
+test(tracked(false, false, "", false) === false);
+test(tracked(true, true, "", false) === false);
+test(tracked(true, false, "S5,S1", false) === false);
+test(tracked(true, false, "", true) === false);
+test(tracked(true, false, "S5", true) === false);
+
 test(traits("a minor thing") === `["minor"]`);
 test(replyText(`{"choices":[{"message":{"content":" Hi "}}]}`) === "=Hi");
 test(validVote(`{"decision":"allow","category":"S8","severity":"low","confidence":1,"reason":"","safe_completion":""}`) === true);
