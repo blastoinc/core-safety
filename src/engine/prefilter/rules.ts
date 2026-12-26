@@ -8,13 +8,7 @@ export interface PackRule {
   pattern: string;
 }
 // Feed each distinct text to one Blasto scan. Blasto limits the total work.
-function scan(
-  op: "rules" | "pack",
-  texts: string[],
-  option: string,
-  frontier = false,
-  files?: Set<string>,
-) {
+function scan(op: "rules" | "pack", texts: string[], option: string, files?: Set<string>) {
   const tags = new Set<string>();
   let spent = 0;
   for (const text of new Set([...texts, ...(files ?? [])]))
@@ -23,12 +17,7 @@ function scan(
       do {
         const done = JSON.stringify([...tags]);
         const scope = files?.has(text) ? flag(true) : option;
-        const answer = runBlasto(
-          op,
-          list([edge, next, spent, done, scope, flag(frontier)]),
-          "",
-          chunk,
-        );
+        const answer = runBlasto(op, list([edge, next, spent, done, scope]), "", chunk);
         const result = parse<Scan>(answer, { tags: "list", next: "count", spent: "count" });
         for (const tag of result.tags) tags.add(tag);
         ({ next, spent } = result);
@@ -40,11 +29,10 @@ export function rules(
   texts: string[],
   untrusted = false,
   pack: readonly PackRule[] = [],
-  frontier = false,
   { readings = [], files }: { readings?: string[][]; files?: Set<string> } = {},
 ) {
   const groups = [texts, ...readings];
-  const tags = scan("rules", groups.flat(), flag(untrusted), frontier, files);
+  const tags = scan("rules", groups.flat(), flag(untrusted), files);
   // Preserve pack anchors and whitespace between the normalizations of
   // one reading. Never create a pack match between independent readings.
   const found = pack.length

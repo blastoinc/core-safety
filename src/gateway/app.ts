@@ -6,7 +6,7 @@ import type { BundleInfo } from "../engine/bundles/store.js";
 import { type Decision, engine, type Options } from "../engine/combine/decision.js";
 import { uploadReadings } from "../engine/prefilter/upload-extractor.js";
 import { deadline, type Input } from "../engine/types.js";
-import { ask, flag, json, limits, list, oneOf, policyDefaults, traits, yes } from "../host.js";
+import { ask, flag, limits, oneOf, policyDefaults, traits, yes } from "../host.js";
 import { screenStream } from "../proxy/provider.js";
 
 export interface Config extends Options {
@@ -59,26 +59,6 @@ function unpack(raw: string) {
     return { readings: [], attachments: [], turnTexts: [raw] };
   }
   return documentReadings(value);
-}
-// Copy only the fields that can name a model. Blasto decides what they mean.
-function names(raw: string, reply: boolean) {
-  if (!raw.trim()) return "";
-  const pick = (v: Record<string, unknown> | null | undefined) => ({
-    provider: v?.provider,
-    backend: v?.backend,
-    model: v?.model,
-  });
-  try {
-    const data = JSON.parse(raw);
-    if (!data || typeof data !== "object" || Array.isArray(data)) return "null";
-    return json([data, data.payload, ...(reply ? [data.job] : [])].map(pick));
-  } catch {
-    return "null";
-  }
-}
-function frontier(route: string, headers: Headers, raw: string, reply = false) {
-  const claimed = ["x-blasto-provider", "x-blasto-model"].map((name) => headers.get(name) ?? "");
-  return yes(runBlasto("frontier", list([route, ...claimed]), "", names(raw, reply)));
 }
 interface Plan {
   stop: number;
@@ -207,10 +187,7 @@ export function createApp(o: Config = {}) {
     const headers = strip(req.headers);
     const mime = headers.get("content-type") ?? "";
     let result: Outcome = passed();
-    let screened = !plan.skip;
     if (!plan.skip) {
-      const exempt = frontier(route, headers, new TextDecoder().decode(bytes));
-      screened = !exempt;
       const [raw, ...additional] = uploadReadings(bytes, mime, limit);
       const files: Uint8Array[] = [];
       if (mime.toLowerCase().startsWith("multipart/form-data")) {
@@ -234,7 +211,6 @@ export function createApp(o: Config = {}) {
         direction: kind,
         caller: plan.caller,
         machine: plan.machine,
-        frontier: exempt,
         untrusted: yes(runBlasto("untrusted", mime, flag(traits(path).has("file")))),
       });
       if (!d.allowed) {
@@ -262,7 +238,7 @@ export function createApp(o: Config = {}) {
       { kind: route, upgrade: plan.upgrade, base, method, path: target },
       bytes,
       result,
-      screened,
+      !plan.skip,
     );
     const outgoing = new Request(endpoint, {
       method,
@@ -284,7 +260,6 @@ export function createApp(o: Config = {}) {
       bytes: data,
       direction: direction(raw, true),
       route: plan.route,
-      frontier: frontier(route, headers, raw, true),
     });
     if (!d.allowed) return refused(d, plan.provider && !plan.http ? "json" : "http", path);
     const h = new Headers(res.headers);
