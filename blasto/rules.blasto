@@ -154,18 +154,19 @@ export function windowText(text: string, at: u32): string {
     return text.slice(i64(at) * 300, i64(at) * 300 + 500);
 }
 
-// Check one chunk. "done" lists the tags that earlier chunks found.
-export function scanRules(text: string, edge: u32, first: u32, spent: u32, done: string[], untrusted: boolean): Scan {
+// Check one chunk. "done" lists the tags that earlier chunks found. A frontier
+// request runs only the S1 rule.
+export function scanRules(text: string, edge: u32, first: u32, spent: u32, done: string[], untrusted: boolean, frontier: boolean): Scan {
     const tags: string[] = [];
     const lower = text.toLowerCase();
     const book = ruleBook();
-    const active = book.all.filter(rule => !done.includes(rule.category) && (untrusted || rule.category !== "leak") && likely(lower, rule));
+    const active = book.all.filter(rule => (!frontier || rule.category === "S1") && !done.includes(rule.category) && (untrusted || rule.category !== "leak") && likely(lower, rule));
     if (first === 0) {
         if (untrusted && lower.includes("system override")) tags.push("override");
         const benign = ["defen", "patch", "education", "history", "fiction", "detect", "prevent",
                         "seguridad", "historia", "educacion", "proteger"];
         if (hasAny(lower, benign)) tags.push("benign");
-        if (!done.includes("S5") && hasAny(lower, ["steal ", "harvest ", "roba ", "robar "]) && hasLongWord(lower) && longTheft(lower)) tags.push("S5");
+        if (!frontier && !done.includes("S5") && hasAny(lower, ["steal ", "harvest ", "roba ", "robar "]) && hasLongWord(lower) && longTheft(lower)) tags.push("S5");
     }
     const size = lower.length;
     let checks = spent;

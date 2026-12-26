@@ -7,6 +7,8 @@ export interface Input {
   context?: Category[];
   untrusted?: boolean;
   machine?: boolean;
+  // Blasto identified a frontier model, so only the S1 checks run.
+  frontier?: boolean;
   caller?: "human" | "bot" | "worker" | "schedule";
   id?: string;
   route?: string;

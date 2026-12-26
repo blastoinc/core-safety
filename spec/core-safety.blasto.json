@@ -1,8 +1,8 @@
 {
   "version": 2,
   "operation": "safety.moderations.v1",
-  "revision": 5,
-  "purpose": "Return HTTP status for POST /v1/moderations with JSON input. Screen every model, including frontier models, under narrowed S7. Policy stays enforce and fail closed.",
+  "revision": 4,
+  "purpose": "Return HTTP status for POST /v1/moderations with JSON input. Screen under narrowed S7. No Core frontier bypass. Null names keep full screening. Policy stays enforce and fail closed.",
   "inputs": {
     "count": { "min": 0, "max": 4294967295, "unit": "items" },
     "strings": { "min": 0, "max": 1, "unit": "boolean" }

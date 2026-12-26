@@ -48,10 +48,10 @@ export function turnSignals(text: string): string {
 }
 
 // Decide whether to read and update the saved tags. Only a message with a
-// conversation or job ID has any. An S1 result is already final, so earlier
-// topics cannot change it.
-export function needsTurns(conversation: boolean, matched: boolean, rules: string[]): boolean {
-    return conversation && !matched && !rules.includes("S1");
+// conversation or job ID has any. An S1 result is already final, and a frontier
+// request keeps only S1, so earlier topics cannot change either one.
+export function needsTurns(conversation: boolean, matched: boolean, rules: string[], frontier: boolean): boolean {
+    return conversation && !matched && !frontier && !rules.includes("S1");
 }
 
 // Compare this message with the saved tags for its conversation or job.
