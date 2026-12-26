@@ -53,6 +53,14 @@ export const limits = ask<{ upload: number; event: number; classifier: number; j
   [],
   { upload: "count", event: "count", classifier: "count", judge: "count" },
 );
+const shipped = ask<{ mode: string; failMode: string }>("policy-defaults", [], {
+  mode: "text",
+  failMode: "text",
+});
+export const policyDefaults = {
+  mode: oneOf(shipped.mode, "enforce", "shadow"),
+  failMode: oneOf(shipped.failMode, "open", "closed"),
+};
 
 // End a chunk between two UTF-8 characters.
 function boundary(data: Uint8Array, end: number) {

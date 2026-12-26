@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { policyDefaults } from "../src/host.js";
 import { configure } from "../src/worker.js";
 
 const read = (file: string) => readFileSync(file, "utf8");
@@ -9,6 +10,14 @@ it("keeps the default policy on enforce and fail closed", () => {
     mode: "enforce",
     failMode: "closed",
   });
+  expect(policyDefaults).toEqual({ mode: "enforce", failMode: "closed" });
+});
+
+it("reads engine and policy fallbacks from the Blasto program", () => {
+  expect(read("src/engine/combine/decision.ts")).toContain("policyDefaults.mode");
+  expect(read("src/engine/combine/decision.ts")).toContain("policyDefaults.failMode");
+  expect(read("src/gateway/app.ts")).toContain("policyDefaults.mode");
+  expect(read("src/gateway/app.ts")).toContain("policyDefaults.failMode");
 });
 
 it("keeps deployment defaults on enforce and fail closed", () => {
