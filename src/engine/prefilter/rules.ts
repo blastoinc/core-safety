@@ -8,7 +8,7 @@ export interface PackRule {
   pattern: string;
 }
 // Feed each distinct text to one Blasto scan. Blasto limits the total work.
-function scan(op: "rules" | "pack", texts: string[], option: string) {
+function scan(op: "rules" | "pack", texts: string[], option: string, frontier = false) {
   const tags = new Set<string>();
   let spent = 0;
   for (const text of new Set(texts))
@@ -16,7 +16,12 @@ function scan(op: "rules" | "pack", texts: string[], option: string) {
       let next = 0;
       do {
         const done = JSON.stringify([...tags]);
-        const answer = runBlasto(op, list([edge, next, spent, done, option]), "", chunk);
+        const answer = runBlasto(
+          op,
+          list([edge, next, spent, done, option, flag(frontier)]),
+          "",
+          chunk,
+        );
         const result = parse<Scan>(answer, { tags: "list", next: "count", spent: "count" });
         for (const tag of result.tags) tags.add(tag);
         ({ next, spent } = result);
@@ -24,8 +29,13 @@ function scan(op: "rules" | "pack", texts: string[], option: string) {
     }
   return tags;
 }
-export function rules(texts: string[], untrusted = false, pack: readonly PackRule[] = []) {
-  const tags = scan("rules", texts, flag(untrusted));
+export function rules(
+  texts: string[],
+  untrusted = false,
+  pack: readonly PackRule[] = [],
+  frontier = false,
+) {
+  const tags = scan("rules", texts, flag(untrusted), frontier);
   const patterns = JSON.stringify(pack.map((rule) => rule.pattern.toLowerCase()));
   // Pack anchors and spaces can match where two texts join, so check them as one.
   const lower = [texts.join("\n").toLowerCase()];
