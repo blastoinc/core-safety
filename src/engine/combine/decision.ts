@@ -82,7 +82,7 @@ export function engine(o: Options = {}) {
     const views = [...byText.values()];
     const reading = (text: string) => byText.get(text) ?? normalize(text);
     const flags = [...new Set(views.flatMap((view) => view.flags))];
-    const found = rules(views[0].parts, input.untrusted, extra, input.frontier, {
+    const found = rules(views[0].parts, input.untrusted, extra, {
       readings: views.slice(1).map((view) => view.parts),
       files: new Set((input.attachments ?? []).flatMap((text) => reading(text).parts)),
     });
@@ -98,10 +98,7 @@ export function engine(o: Options = {}) {
     }
     const turn = signals((input.turnTexts ?? originals).map((text) => reading(text).decoded));
     const tracked = yes(
-      runBlasto(
-        "turn-needed",
-        list([flag(input.id), flag(match !== null), JSON.stringify(found), flag(input.frontier)]),
-      ),
+      runBlasto("turn-needed", list([flag(input.id), flag(match !== null), JSON.stringify(found)])),
     );
     const past = tracked
       ? await deadline(track(store, input.id as string, turn), timeout)
@@ -118,7 +115,6 @@ export function engine(o: Options = {}) {
         past?.target ?? "",
         flag(hasContent),
         flag(input.machine),
-        flag(input.frontier),
       ],
       { rules: "list", flags: "list", classify: "flag" },
     );
@@ -170,7 +166,6 @@ export function engine(o: Options = {}) {
       route: input.route ?? "native",
       direction: input.direction,
       caller: input.caller ?? "human",
-      frontier: input.frontier ?? false,
       layers,
       backend: model.name,
       latency_ms: performance.now() - start,

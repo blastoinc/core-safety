@@ -84,9 +84,8 @@ export function severe(category: string): boolean {
 // Decide what follows the rules. Disguised text with a hit also counts as a
 // bypass attempt. A decisive S1 through S4 result skips the classifier.
 // Authenticated worker telemetry also skips the model. Rules still apply.
-// A frontier request keeps only S1, which no exemption can turn off.
-export function triage(rules: string[], flags: string[], matched: boolean, prior: string, target: string, content: boolean, machine: boolean, frontier: boolean): string {
-    let all: string[] = [];
+export function triage(rules: string[], flags: string[], matched: boolean, prior: string, target: string, content: boolean, machine: boolean): string {
+    const all: string[] = [];
     for (const category of rules) { all.push(category); }
     if (matched) all.push("S1");
     for (const category of [prior, target]) {
@@ -97,10 +96,9 @@ export function triage(rules: string[], flags: string[], matched: boolean, prior
     }
     const disguises = ["base64", "hex", "reverse", "rot13", "split", "confusable", "invisible"];
     if (flags.some(flag => disguises.includes(flag)) && all.some(category => category !== "S8")) all.push("S7");
-    if (frontier) all = all.filter(category => category === "S1");
     const order = ["unicode", "invisible", "url", "html", "hex", "base64", "confusable", "whitespace", "markdown", "leet", "split", "rot13", "reverse"];
     const seen = order.filter(flag => flags.includes(flag));
-    const classify = content && !machine && !frontier && !all.some(severe);
+    const classify = content && !machine && !all.some(severe);
     return `{"rules":${JSON.stringify(all)},"flags":${JSON.stringify(seen)},"classify":${classify}}`;
 }
 
