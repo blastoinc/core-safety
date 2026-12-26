@@ -14,10 +14,16 @@ CHECKS = ["coverage_check", "require_spec", "cross_repo", "scheduled_review", "p
 LEVELS = ["off", "warn", "required"]
 SETTINGS_FILE = "blastospec.enforcement.json"
 SKIP_DIRS = {".git", "node_modules", "vendor", "target", "build", "dist", "out", "coverage", ".dart_tool", ".build", "Pods", "spec", "docs", "test", "tests", "__pycache__", ".wrangler", "examples", "verification", ".github", "benchmarks"}
-SOURCE_EXT = {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".dart", ".rs", ".swift", ".kt"}
+SOURCE_EXT = {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".py", ".dart", ".rs", ".swift", ".kt", ".blasto"}
 METHODS = "GET|POST|PUT|PATCH|DELETE|WS|HEAD|OPTIONS"
 QUOTE = "[\"'\x60]"
 INTERP = r"\$(?:\w+|\{(?:[^{}]|\{[^}]*\})*\})"
+# Patterns for .blasto source. A subject is the value the program compares.
+STRING = r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|\x60(?:\\.|[^\x60\\])*\x60"
+PATH_SUBJECT = r"\b(?:path|pathname)\b"
+COMMAND_SUBJECT = r"\b(?:action|command|subcommand)\b"
+PATH_VALUE = r"/[^\s]*"
+COMMAND_VALUE = r"[a-z][a-z0-9-]+"
 
 
 def arg(name, fallback=None):
@@ -89,10 +95,84 @@ def norm(p):
 
 
 def spec_paths(text):
-    paths = {norm(m) for m in re.findall(r"/(?:api|v1)/[A-Za-z0-9_/:{}絵子$.-]*".replace("絵子", ""), text)}
+    # Drop URL origins, then match whole paths only. Listing /openai/v1/x must not cover /v1/x.
+    text = re.sub(r"\bhttps?://[^/\s\"'\x60]+", "", text)
+    paths = {norm(m) for m in re.findall(r"(?<!\w)/(?:api|v1)/[A-Za-z0-9_/:{}絵子$.-]*".replace("絵子", ""), text)}
     for m in re.finditer(r"\b(?:" + METHODS + r") (/\S+)", text):
         paths.add(norm(m.group(1).strip("\"',")))
+    # Quoted paths cover routes outside /api and /v1, and prefixes such as /openai/v1/*.
+    paths |= {norm(m) for m in re.findall(r"[\"'](/[^\"'\s]*)[\"']", text)}
     return paths
+
+
+def blasto_code(text):
+    """Remove comments but keep strings, which can contain //."""
+    return re.sub(r"(" + STRING + r")|//[^\n]*|/\*.*?\*/", lambda m: m.group(1) or " ", text, flags=re.S)
+
+
+def blasto_strings(code, value):
+    """Return the string literals in a piece of code whose whole text matches value."""
+    return [m.group()[1:-1] for m in re.finditer(STRING, code) if re.fullmatch(value, m.group()[1:-1])]
+
+
+def blasto_block(code, start):
+    """Return the text from start to the brace that closes the current block."""
+    depth = 1
+    for m in re.finditer(STRING + r"|[{}]", code[start:]):
+        depth += {"{": 1, "}": -1}.get(m.group(), 0)
+        if depth == 0:
+            return code[start:start + m.start()]
+    return code[start:]
+
+
+def blasto_values(code, subject, value):
+    """Find the literals that .blasto code compares with a subject such as path or action."""
+    found = []
+    # subject === "x" and "x" === subject, also with == and !=
+    for m in re.finditer(subject + r"\s*[=!]==?\s*(" + STRING + ")", code):
+        found += blasto_strings(m.group(1), value)
+    for m in re.finditer("(" + STRING + r")\s*[=!]==?\s*(?:\w+\.)*" + subject, code):
+        found += blasto_strings(m.group(1), value)
+    # ["x", "y"].includes(subject) and names.includes(subject)
+    for m in re.finditer(r"(?:\[([^\[\]]*)\]|\b(\w+))\.includes\(\s*(?:\w+\.)*" + subject + r"\s*\)", code):
+        items = [m.group(1) or ""]
+        if m.group(2):
+            items = re.findall(r"\b(?:const|let)\s+" + m.group(2) + r"\b[^=;]*=\s*\[([^\[\]]*)\]", code)
+        for item in items:
+            found += blasto_strings(item, value)
+    # match (subject) { "x" | "y" => ... } and switch (subject) { case "x": ... }
+    for m in re.finditer(r"\b(?:match|switch)\b[^{};]*?" + subject + r"[^{};]*\{", code):
+        body = blasto_block(code, m.end())
+        for arm in re.finditer(r"((?:" + STRING + r")(?:\s*[|,]\s*(?:" + STRING + r"))*)\s*\)?\s*=>|\bcase\s+(" + STRING + ")", body):
+            found += blasto_strings(arm.group(1) or arm.group(2), value)
+    return found
+
+
+def blasto_routes(text):
+    """Yield (method, path) for each route in .blasto source. A prefix route ends in *."""
+    code = blasto_code(text)
+    for m in re.finditer(r"@(" + METHODS + r"|ROUTE)\(\s*(" + STRING + ")", code, re.I):
+        method = m.group(1).upper()
+        for p in blasto_strings(m.group(2), PATH_VALUE):
+            yield "" if method == "ROUTE" else method, p
+    # A method and a path together in one string literal
+    for m in re.finditer(QUOTE + "(" + METHODS + r") (/(?:api|v1)/[^\"'\x60\s]*)", code):
+        yield m.group(1), m.group(2)
+    for p in blasto_values(code, PATH_SUBJECT, PATH_VALUE):
+        yield "", p
+    # path.startsWith("/x/") and the gateway helper firstPart(path, "/x/")
+    for m in re.finditer(PATH_SUBJECT + r"\.startsWith\(\s*(" + STRING + r")|\bfirstPart\(\s*" + PATH_SUBJECT + r"\s*,\s*(" + STRING + ")", code):
+        for p in blasto_strings(m.group(1) or m.group(2), PATH_VALUE):
+            yield "", p + "*"
+    # The gateway helper resource(path, "/x") accepts /x and everything below it.
+    for m in re.finditer(r"\bresource\(\s*" + PATH_SUBJECT + r"\s*,\s*(" + STRING + ")", code):
+        for p in blasto_strings(m.group(1), PATH_VALUE):
+            yield "", p
+            yield "", p + "/*"
+    # The gateway helper segment(path, "/x/", "/y") accepts one part between the two.
+    for m in re.finditer(r"\bsegment\(\s*" + PATH_SUBJECT + r"\s*,\s*(" + STRING + r")\s*,\s*(" + STRING + ")", code):
+        for p in blasto_strings(m.group(1), PATH_VALUE):
+            yield "", p + "{id}" + m.group(2)[1:-1]
 
 
 def code_routes(root):
@@ -100,6 +180,12 @@ def code_routes(root):
     for file in walk(root):
         text = read(file) or ""
         rel = str(file.relative_to(root))
+        # The scans below read raw text, so a commented-out route would count. blasto_routes drops comments.
+        # A .blasto gateway also serves paths outside /api and /v1, such as /health.
+        if file.suffix == ".blasto":
+            for method, p in blasto_routes(text):
+                routes.setdefault((method + " " if method else "") + norm(p), rel)
+            continue
         dart = file.suffix == ".dart"
 
         def add(method, p):
@@ -125,7 +211,9 @@ def code_routes(root):
 def cli_commands(root):
     commands = set()
     for file in walk(root):
-        if file.suffix != ".rs":
+        if file.suffix == ".blasto":
+            commands.update(blasto_values(blasto_code(read(file) or ""), COMMAND_SUBJECT, COMMAND_VALUE))
+        if file.suffix not in {".rs", ".blasto"}:
             continue
         for m in re.finditer(r"^ {2}blasto ([a-z][a-z-]*(?: [a-z][a-z-]*)?)", read(file) or "", re.M):
             if all(len(w) >= 2 for w in m.group(1).split(" ")):
@@ -140,6 +228,9 @@ def screens(root):
         for f in sorted(lib.iterdir()):
             if re.search(r"(screen|page|view)s?\.dart$", f.name):
                 found["lib/" + f.name] = f.stem.replace("_", " ")
+    for f in walk(root):
+        if f.suffix == ".blasto" and re.search(r"(^|[_-])(screen|page|view)s?$", f.stem):
+            found[str(f.relative_to(root))] = re.sub(r"[_-]", " ", f.stem)
     for pub in ["public", "website/public", "web"]:
         base = root / pub
         if base.is_dir():
@@ -206,7 +297,8 @@ def run(root, repos_dir):
                 gaps.append(f"{route} ({file}) is not listed in the BlastoSpec.")
         lower = text.lower()
         for cmd in sorted(cli_commands(root)):
-            if cmd not in lower:
+            # Match whole words so that "sync" is not covered by "async".
+            if not re.search(r"(?<![\w-])" + re.escape(cmd) + r"(?![\w-])", lower):
                 gaps.append(f"CLI command '{cmd}' is not listed in the BlastoSpec.")
         for file, label in screens(root).items():
             if Path(file).name not in text and label.lower() not in lower:
