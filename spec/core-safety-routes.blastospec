@@ -9,7 +9,22 @@
     "GET": ["/health", "/v1/policy", "/v1/bundles/status", "/.well-known/core-safety-keys.json"],
     "POST": ["/v1/moderate", "/v1/moderations", "/v1/evaluate", "/openai/v1/chat/completions", "/openai/v1/completions", "/openai/v1/responses", "/openai/v1/embeddings", "/anthropic/v1/messages"],
     "proxy": {"openai": "/openai/v1/*", "anthropic": "/anthropic/v1/*"},
-    "core": {"routes": "/*", "attestation": "X-Core-Safety-Attestation", "blocked": {"status":403,"code":"safety_blocked"}}
+    "core": {
+      "routes": "/*",
+      "attestation": "X-Core-Safety-Attestation",
+      "blocked": {"status":403,"code":"safety_blocked"},
+      "frontierModels": {
+        "routes": "Core routes that need screening, and GET /api/jobs/{id} JSON replies",
+        "companies": ["anthropic", "xai", "openai"],
+        "headers": ["X-Blasto-Provider", "X-Blasto-Model"],
+        "requestFields": ["provider", "backend", "model", "payload.provider", "payload.backend", "payload.model"],
+        "jobReplyFields": ["provider", "backend", "model", "payload.provider", "payload.backend", "payload.model", "job.provider", "job.backend", "job.model"],
+        "requires": "Every source that names a provider or model names the same company. Content is empty or a JSON object.",
+        "preserveChecks": ["configuredHashes", "S1"],
+        "attestation": {"screened": false, "path_type": "fast"},
+        "otherwise": "full screening"
+      }
+    }
   },
   "policy": "policies/default-policy.json",
   "defaultMode": "enforce",

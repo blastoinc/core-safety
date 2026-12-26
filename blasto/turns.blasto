@@ -47,6 +47,13 @@ export function turnSignals(text: string): string {
     return `{"topics":${JSON.stringify(topicTags(text).split(",").filter(tag => tag !== ""))},"escalates":${at >= 0},"prior":"${prior === "S8" ? "" : prior}"}`;
 }
 
+// Decide whether to read and update the saved tags. Only a message with a
+// conversation or job ID has any. An S1 result is already final, and a frontier
+// request keeps only S1, so earlier topics cannot change either one.
+export function needsTurns(conversation: boolean, matched: boolean, rules: string[], frontier: boolean): boolean {
+    return conversation && !matched && !frontier && !rules.includes("S1");
+}
+
 // Compare this message with the saved tags for its conversation or job.
 export function nextTurn(context: string[], topics: string[], escalates: boolean): string {
     const tags: string[] = [];
