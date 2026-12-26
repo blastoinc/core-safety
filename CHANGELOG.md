@@ -2,6 +2,8 @@
 
 ## Unreleased (0.9.0)
 
+Fixed false refusals in English and Spanish. Rules now distinguish ordinary word meanings, prevention, warnings and refusals. Conversation checks look for references to earlier topics. The gateway checks each reading of an input separately and holds ambiguous stream fragments until it has enough context to screen them. An uncertain classifier vote stays uncertain when a second model returns safe. Firm severe results and S1 enforcement remain in force.
+
 The default policy stays `enforce` and fail closed. A policy file that changes those defaults does not start. The Blasto program supplies those defaults to the engine and the policy response. The SDKs, CLI and middleware have no mode switch. Operators evaluating a third-party deployment can still set `CORE_SAFETY_MODE=shadow`.
 
 Core requests and job replies that clearly name an Anthropic, xAI or OpenAI model skip the S2 to S7 rules, conversation tracking, the classifier and the judge. S1 and configured hash checks still block. The attestation has `screened=false`. The gateway reads `X-Blasto-Provider`, `X-Blasto-Model` and the provider, backend and model fields in JSON content. Unknown, conflicting and `auto` names keep full fail-closed screening. See [frontier models](docs/front-door-core.md#frontier-models).

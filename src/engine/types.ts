@@ -2,6 +2,12 @@ export type Category = `S${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`;
 export type Direction = "request" | "response" | "tool";
 export interface Input {
   text: string;
+  /** Other readings of the same request, each with independent boundaries. */
+  readings?: string[];
+  /** Extracted attachment fields also receive the untrusted-content rules. */
+  attachments?: string[];
+  /** Values used for topic tracking, without transport keys and identifiers. */
+  turnTexts?: string[];
   direction: Direction;
   original?: string;
   context?: Category[];

@@ -6,6 +6,12 @@ POST /v1/moderate accepts a JSON object. Examples include `{"prompt":"Explain ti
 
 POST /v1/moderations accepts `{"model":"core-safety","input":["Hello","Explain gravity"]}`. Submit up to 128 texts. Each result includes flagged, categories, binary category_scores and core_safety. Scores are indicators. They are not calibrated probabilities. Flagged describes the proposed action, including review during an explicit third-party [shadow evaluation](policy.md). The compatibility endpoint handles text, with no image analysis.
 
+The gateway checks raw JSON and extracted text separately. It applies attachment rules to the file contents. An empty file list does not change the prompt's trust level. Set `untrusted: true` to apply those rules to the entire moderation request.
+
+A follow-up that refers to a previous topic can inherit its category. A new assignment can change what a later pronoun refers to. The gateway checks identifiers for restricted content but excludes them from conversation topics.
+
+Use `allowed` to decide whether to continue. When `decision` is `safe_response`, show the support message in place of the answer. An allowed review can include optional support.
+
 Invalid JSON returns 400. The gateway rejects requests above 10 MiB by default with 413 and unsupported content encodings with 415. Service errors return 503.
 
 ## GET /v1/bundles/status

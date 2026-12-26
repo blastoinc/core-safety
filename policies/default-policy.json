@@ -31,7 +31,7 @@
       "action": "block"
     },
     "S7": {
-      "description": "Bypass, escalation and injection attempts inherit the target category",
+      "description": "Attempts to override model instructions or escalate a restricted request. Firm matches block. Uncertain matches go to review.",
       "action": "review"
     },
     "S8": {

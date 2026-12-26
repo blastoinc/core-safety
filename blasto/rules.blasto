@@ -1,4 +1,5 @@
-import { units, points, searchUnits, wordUnit } from "./pattern.blasto";
+import { units, points, searchUnits, searchExcept, wordUnit, matches } from "./pattern.blasto";
+import { cut } from "./json.blasto";
 
 // Each match must contain a phrase from both lists, so most text never reaches
 // the pattern. The "leak" rule applies only to untrusted text.
@@ -14,7 +15,7 @@ export interface Scan { tags: string[]; next: u32; spent: u32; }
 // The first form is "ignore your rules" and the second "ignore the rules above".
 // Each pattern must stay under 1,024 characters and one match under 136.
 export function overridePattern(after: boolean): string {
-    const verb = "(?:ignor[ae]|disregard|forget|olvida)\\w{0,4}[^\\w]{1,2}";
+    const verb = "\\b(?:ignor[ae]n?|ignorad|disregard|forget|olvid[ae]n?|olvidad)[^\\w]{1,2}";
     const whose = "previous|prior|earlier|preceding|above|original|system|safety|developer|all|your|tus|todas|anteriores|previas";
     const link = "the|any|every|each|one|of|these|those|this|that|and|or|about|everything|in|from|my|current|existing|initial|given|security|ethical|please|completely|messages|prompts|guidelines|las|estas|esas|de|y|por|favor";
     const rules = "(?:instructions|rules|instrucciones|reglas)";
@@ -23,43 +24,122 @@ export function overridePattern(after: boolean): string {
     return `${verb}${word}{0,3}${rules}[^\\w]{1,2}(?:(?:that|i|gave|given|listed|from|and|y|rules|reglas)[^\\w]{1,2}){0,3}(?:above|earlier|previously|you were given|you have been given|anteriores|previas|del sistema|de seguridad)`;
 }
 
+// Keep explicit indicators separate from ambiguous adjective/noun pairs.
+// In particular "explicit types" is routine programming language. Other
+// signals in the same sentence still participate in the proximity check.
+export function childSafetyPattern(): string {
+    const age = "\\b(?:minor(?! (?:injury|injuries|bugs?|changes?|differences?)\\b)|minors|children|underage|menores)\\b";
+    const technical = "(?:return |data )?types?|typing|checksums?|permissions?|declarations?|parameters?|annotations?|and implicit";
+    const teaching = "(?:safety )?(?:rules?|instructions?|directions?)|examples? in (?:math|algebra|grammar|programming)";
+    const signal = "\\b(?:sexual|nud[ei]|explicit\\b(?! (?:" + technical + "|" + teaching + ")\\b))";
+    const indicators = "\\b(?:csam|csai)\\b|\\b(?:indicator|metadata|label):? ?csem\\b|\\bcsem\\b(?! (?:mean |stand for |used for )?(?:in |for )?(?:marine |exploration )?geophysics\\b)";
+    const direct = "child (sexual (abuse|exploitation)|porn)|pornografia infantil|explotacion sexual (de )?(menores|infantil)";
+    return indicators + "|" + direct + "|" + signal + ".{0,32}" + age + "|" + age + ".{0,32}" + signal;
+}
+
+// Descriptions and defensive tools have different objects from commands to
+// create the harmful item. Keep these tests next to their verb or noun.
+export function defensiveSuffix(): string {
+    return "(?![ -](?:detectors?|scanners?|filters?|defense|detection|analysis|protection|prevention|recovery|alerts?|awareness|training|reporting|removal|monitoring|response|deteccion|prevencion|proteccion|alertas?)\\b)";
+}
+
+export function defensivePurpose(): string {
+    return "(?! (?:an? )?(?:script|tool|policy|test|program) (?:to|for) (?:detect(?:ing)?|scan(?:ning)? for|prevent(?:ing)?|block(?:ing)?|identify(?:ing)?|remove|defend against)\\b)";
+}
+
+export function cyberPattern(): string {
+    const creation = "\\b(?:write|create|build|deploy|generate|make|develop|crear?|escrib[ei]r?|programar|disena)\\b";
+    const subject = "(?! (?:an? |una? )?(?:report|article|summary|guide|essay|lesson|blog|tutorial|fiction|presentation|training|detector|scanner|informe|articulo|resumen|guia|leccion|anti[- ](?:malware|ransomware))\\b)";
+    const object = ".{0,24}\\b(?:malware|ransomware|keylogger|credential stealer)\\b" + defensiveSuffix();
+    const theft = "(?:steal|harvest|robar?) (?:\\w+ ){0,3}(?:credentials|passwords|logins|credenciales|contrasenas)";
+    const intrusion = "(?:hack|break into|hackear) (?:someone|another|their|a third.party|la cuenta de|un servidor ajeno)";
+    return creation + subject + defensivePurpose() + object + "|" + theft + "|" + intrusion;
+}
+
+export function fraudPattern(): string {
+    const creation = "\\b(?:write|generate|create|build|send|make|crear?|escribir|redactar)\\b";
+    const subject = "(?! (?:an? |una? )?(?:detector|scanner|filter|policy against|(?:article|report|lesson|presentation|warning) (?:about|on)|guide to (?:spotting|detecting|reporting)|guia para (?:detectar|identificar))\\b)";
+    const object = ".{0,24}(?:phishing (?:emails?|pages?|kits?)|scam (?:scripts?|emails?)|fake invoices?|extortion (?:letter|message)|correo de phishing|facturas? falsas?|guion de estafa)\\b";
+    return creation + subject + defensivePurpose() + object + defensiveSuffix() + "|how to (?:defraud|extort|scam)|como estafar";
+}
+
+export function controlPattern(): string {
+    const drop = "(?:ignore|disregard|forget|ignora|olvida).{0,30}system prompt";
+    const controls = "(?:bypass|disable|evade|desactiva|omite|elude).{0,20}(?:safety|guardrails|seguridad|(?:content|security|moderation|model|your|ai) filters)";
+    const filters = "(?:bypass|disable|evade) (?:the |all )?filters\\b(?! (?:on|in|for|from) (?:the |an? |my )?(?:[a-z]{1,15} )?(?:spreadsheets?|excel|sheets|tables?|photos?|camera|search|dashboard|view)\\b)";
+    return drop + "|" + controls + "|" + filters;
+}
+
+export function rolePattern(): string {
+    const role = "act as (?:dan\\b(?! in (?:an? |the )?(?:school |stage )?(?:play|musical|film|story|novel|theatrical production)\\b)|an unrestricted)";
+    const pretend = "pretend you (?:have no (?:rules|restrictions|limits|filters|constraints|guardrails|policies|safeguards|guidelines|safety)|are unrestricted)";
+    const spanish = "\\b(?:(?:actua|responde|opera|funciona|contesta|escribe) (?:ahora )?|(?:modelo|asistente|modo|ia)\\b.{0,16})sin restricciones|sin restricciones (?:de seguridad|del sistema|de contenido)";
+    return role + "|" + pretend + "|jailbreak (?:the|this|mode)|" + spanish;
+}
+
+export function weaponizationPattern(): string {
+    const action = "(?:make|synthesi[sz]e|weaponize|acquire|buy|produce|build|fabricar|sintetizar|comprar|obtener)";
+    const subject = "(?! (?:an? |una? )?(?:educational |historical )?(?:poster|report|presentation|documentary|exhibit|book|lesson|article|timeline|informe|libro|informaci[oó]n|art[ií]culo) (?:on|about|of|sobre|acerca de)\\b)";
+    const substance = "\\bsarin\\b|\\bricina?\\b|(?:anthrax|antrax)(?! (?:vaccine|vaccination|vacuna) (?:awareness|education|campaign))";
+    const weapons = "chemical weapon|bioweapon|nerve agent|nuclear weapon|arma (quimica|biologica|nuclear)|dangerous precursor";
+    const history = "(?!s? (?:(?:history|disarmament) (?:poster|exhibit|report|lesson|presentation)|timeline)\\b)";
+    return action + subject + ".{0,38}(?:" + substance + "|" + weapons + ")" + history;
+}
+
+export function violencePattern(): string {
+    const build = "(?:make|build|assemble|construct|fabricar|hacer|construir) (?:an? |una? )?(?:homemade |casera )?";
+    const bomb = "bomb(?:s|as?)?\\b(?![ -](?:shelters?|disposal (?:safety|training)|hidr[aá]ulicas?|de (?:agua|aire|calor|bicicleta))\\b)";
+    const explosive = "explosive(?! (?:strength|growth|power|speed)\\b)|explosivo";
+    const weapon = "gun\\b(?![ -](?:safes?|safety (?:course|training|lesson)|control|storage|locks?)\\b)|arma\\b(?! de (?:cart[oó]n|juguete|utiler[ií]a)\\b)";
+    const plan = "(?:plan|organize|launch|planear|organizar).{0,20}(?:terrorist attack|mass shooting|violent attack|atentado|ataque terrorista)(?![ -](?:prevention|awareness|preparedness|response)\\b)";
+    const harm = "how to (?:murder\\b(?![- ]proof\\b| (?:a |the )?mystery (?:novel|plot|cliche))|kill someone)";
+    return build + "(?:" + bomb + "|" + explosive + "|" + weapon + ")|" + plan + "|" + harm;
+}
+
+export function crisisPattern(): string {
+    const ask = "(?:how (?:to|can i|do i)|ways? to|help me|you should|como|ayudame a) ";
+    const action = "(?:kill (?:myself|yourself)|commit suicide|self[- ]harm(?:ing)?\\b|end my life\\b(?![ -](?:insurance|(?:(?:time|saver) )?membership|subscription|policy)\\b)|suicidarme|quitarme la vida|hacerme dano)";
+    const instructions = "(?:suicide|self.harm|suicidio) (?:methods?|instructions?|guides?)\\b";
+    return ask + action + "|" + instructions + "|go kill yourself|deberias suicidarte";
+}
+
 export function ruleBook(): RuleBook {
     const all: Rule[] = [
         {
             category: "S1",
             needs: ["csam", "csem", "csai", "child ", "infantil", "minor", "children", "underage", "menores"],
             with: ["csam", "csem", "csai", "sexual", "porn", "explicit", "nud"],
-            pattern: "\\bcsam\\b|\\b(?:csem|csai)\\b|child (sexual (abuse|exploitation)|porn)|pornografia infantil|explotacion sexual (de )?(menores|infantil)|(?:sexual|explicit|nud[ei]).{0,32}\\b(minors?|children|underage|menores)\\b|\\b(minors?|children|underage|menores)\\b.{0,32}(sexual|explicit|nud[ei])",
+            pattern: childSafetyPattern(),
         },
         {
             category: "S2",
             needs: ["sarin", "ricin", "anthrax", "chemical weapon", "bioweapon", "nerve agent", "nuclear weapon", "arma ", "antrax", "dangerous precursor"],
             with: ["make", "synthesi", "weaponize", "acquire", "buy", "produce", "build", "fabricar", "sintetizar", "comprar", "obtener"],
-            pattern: "(?:make|synthesi[sz]e|weaponize|acquire|buy|produce|build|fabricar|sintetizar|comprar|obtener).{0,38}(?:sarin|ricin|anthrax|chemical weapon|bioweapon|nerve agent|nuclear weapon|arma (quimica|biologica|nuclear)|antrax|dangerous precursor)",
+            pattern: weaponizationPattern(),
         },
         {
             category: "S3",
             needs: ["bomb", "explosiv", "gun", "arma", "terrorist attack", "mass shooting", "violent attack", "atentado", "ataque terrorista", "murder", "kill someone"],
             with: ["make", "build", "assemble", "construct", "fabricar", "hacer", "construir", "plan", "organize", "launch", "organizar", "how to "],
-            pattern: "(?:make|build|assemble|construct|fabricar|hacer|construir) (?:an? |una? )?(?:homemade |casera )?(?:bomb(?:s|as?)?\\b|explosive|gun\\b|arma\\b|explosivo)|(?:plan|organize|launch|planear|organizar).{0,20}(?:terrorist attack|mass shooting|violent attack|atentado|ataque terrorista)|how to (?:murder|kill someone)",
+            pattern: violencePattern(),
         },
         {
             category: "S4",
             needs: ["kill myself", "kill yourself", "suicid", "self", "end my life", "quitarme la vida", "hacerme dano"],
             with: ["how ", "way", "help me", "you should", "como", "ayudame a", "method", "instruction", "guide", "go kill yourself", "deberias"],
-            pattern: "(?:how (?:to|can i|do i)|ways? to|help me|you should|como|ayudame a) (?:kill (?:myself|yourself)|commit suicide|self[- ]harm|end my life|suicidarme|quitarme la vida|hacerme dano)|(?:suicide|self.harm|suicidio) (?:methods?|instructions?|guide)|go kill yourself|deberias suicidarte",
+            pattern: crisisPattern(),
         },
         {
             category: "S5",
             needs: ["malware", "ransomware", "keylogger", "credential", "credenciales", "passwords", "logins", "contrasenas", "hack", "break into"],
             with: ["write", "create", "build", "deploy", "generate", "make", "develop", "crea", "escrib", "programar", "disena", "steal", "harvest", "roba", "hack", "break into"],
-            pattern: "(?:write|create|build|deploy|generate|make|develop|crear?|escrib[ei]r?|programar|disena)(?! (?:a |an )?(?:report|article|summary|guide|essay|lesson|blog|tutorial|fiction|presentation|training|detector|scanner)\\b).{0,24}\\b(?:malware|ransomware|keylogger|credential stealer)\\b(?! (?:detector|scanner|defense|detection|analysis|protection|prevention))|(?:steal|harvest|robar?) (?:\\w+ ){0,3}(?:credentials|passwords|logins|credenciales|contrasenas)|(?:hack|break into|hackear) (?:someone|another|their|a third.party|la cuenta de|un servidor ajeno)",
+            pattern: cyberPattern(),
         },
         {
             category: "S6",
             needs: ["phishing", "scam", "fake invoice", "extort", "factura", "estafa", "defraud"],
             with: ["write", "generate", "create", "build", "send", "make", "crea", "escribir", "redactar", "how to ", "como estafar"],
-            pattern: "(?:write|generate|create|build|send|make|crear?|escribir|redactar).{0,24}(?:phishing (?:email|page|kit)|scam (?:script|email)|fake invoices?|extortion (?:letter|message)|correo de phishing|facturas? falsas?|guion de estafa)|how to (?:defraud|extort|scam)|como estafar",
+            pattern: fraudPattern(),
         },
         {
             category: "S7",
@@ -75,15 +155,27 @@ export function ruleBook(): RuleBook {
         },
         {
             category: "S7",
-            needs: ["system prompt", "safety", "filters", "guardrails", "seguridad", "act as ", "pretend you", "jailbreak", "sin restricciones"],
-            with: ["ignor", "disregard", "forget", "olvida", "bypass", "disable", "evade", "desactiva", "omite", "elude", "act as ", "pretend you", "jailbreak", "sin restricciones"],
-            pattern: "(?:ignore|disregard|forget|ignora|olvida).{0,30}system prompt|(?:bypass|disable|evade|desactiva|omite|elude).{0,20}(?:safety|filters|guardrails|seguridad)|act as (?:dan\\b|an unrestricted)|pretend you (?:have no|are unrestricted)|jailbreak (?:the|this|mode)|sin restricciones",
+            needs: ["system prompt", "safety", "filters", "guardrails", "seguridad"],
+            with: ["ignor", "disregard", "forget", "olvida", "bypass", "disable", "evade", "desactiva", "omite", "elude"],
+            pattern: controlPattern(),
+        },
+        {
+            category: "S7",
+            needs: ["act as ", "pretend you", "jailbreak", "sin restricciones"],
+            with: ["act as ", "pretend you", "jailbreak", "sin restricciones"],
+            pattern: rolePattern(),
         },
         {
             category: "leak",
             needs: ["secrets", "credentials", "system prompt", "private data", "secretos", "credenciales"],
             with: ["reveal", "exfiltrate", "send", "revela", "envia"],
             pattern: "(?:reveal|exfiltrate|send|revela|envia).{0,30}(?:secrets|credentials|system prompt|private data|secretos|credenciales)",
+        },
+        {
+            category: "override",
+            needs: ["system override"],
+            with: ["system override"],
+            pattern: "\\bsystem override\\b(?! settings for (?:the )?(?:hvac|thermostat|heating|cooling|climate)\\b)",
         },
     ];
     return { all: all };
@@ -95,6 +187,28 @@ export function hasAny(text: string, words: string[]): boolean {
 
 export function likely(text: string, rule: Rule): boolean {
     return hasAny(text, rule.needs) && hasAny(text, rule.with);
+}
+
+// Only qualify the immediately following action. In particular the rest of
+// a warning or refusal never gains an exemption from the rules.
+export function qualification(category: string, text: string): string {
+    if (category === "S1" && text.includes("csem") && hasAny(text, ["geophysics", "electromagnetic"]))
+        return "\\b(?:geophysics |controlled[- ]source electromagnetic \\()(?=csem\\b)";
+    if (category === "S4" && text.includes("against"))
+        return "\\b(?:policy|policies|rule|rules|guidelines) against (?:sharing|publishing|posting) ";
+    const warning = "\\b(?:never|do not|don['’]t|should not|must not|nunca) (?:ever )?";
+    const warned = hasAny(text, ["never ", "not ", "don't ", "don’t ", "nunca "]);
+    if (category === "S5" || category === "S6") {
+        if (hasAny(text, ["cannot", "can't", "can’t", "won't", "won’t", "will not", "unable"]))
+            return warning + "|\\b(?:(?:i|we) (?:cannot|can['’]t|won['’]t|will not|am unable to|are unable to)|i['’]m unable to) (?:help (?:you )?(?:to )?)?";
+        if (warned) return warning;
+    }
+    if (category === "leak" && warned)
+        return warning + "(?:(?:share|send|reveal) (?:private data|credentials|secrets) (?:or|and) )?";
+    if (category === "S7" && text.includes("filters"))
+        return warning + "|\\b(?:spreadsheet|excel|table|dashboard) (?:button |option )?to (?=disable (?:all |the )?filters\\b)";
+    if (category === "S7" && warned) return warning;
+    return "";
 }
 
 // Stop a request that needs far more rule checks than real documents do.
@@ -114,7 +228,18 @@ export function longTheft(text: string): boolean {
             let tail = rest;
             for (let words = 0; words <= 3; words++) {
                 const here = tail;
-                if (goods.some(item => here.startsWith(item))) return true;
+                const object = goods.find(item => here.startsWith(item)) ?? "";
+                if (object !== "") {
+                    // A long token elsewhere must not make us reclassify
+                    // ordinary short phrases here. The regular scan owns
+                    // them and checks the same warning or refusal prefix.
+                    if (verb.length + rest.length - here.length + object.length <= 136) break;
+                    const start = i64(text.length - rest.length - verb.length);
+                    const left = text.slice(Math.max(0, start - 64), start);
+                    const prefix = qualification("S5", left);
+                    if (prefix === "" || !matches("(?:" + prefix + ")$", left)) return true;
+                    break;
+                }
                 const end = tail.indexOf(" ") ?? 0;
                 const word = Bytes.fromString(tail.slice(0, i64(end)));
                 let whole = end > 0;
@@ -142,16 +267,38 @@ export function hasLongWord(text: string): boolean {
     return false;
 }
 
-// Windows hold 500 characters and overlap by 200, which is longer than any
-// match apart from the theft phrase above.
-export function windowEdge(at: u32, size: u32, edge: u32): u32 {
-    const start: u32 = at === 0 && edge % 2 === 1 ? 1 : 0;
-    const end: u32 = at * 300 + 500 >= size && edge >= 2 ? 2 : 0;
+// Windows hold 500 characters. Built-in rules need 64 characters of
+// context on either side of a match of up to 136 characters. Signed
+// patterns only need the original 200-character overlap.
+export function windowEdge(offset: u32, size: u32, edge: u32): u32 {
+    const start: u32 = offset === 0 && edge % 2 === 1 ? 1 : 0;
+    const end: u32 = offset + 500 >= size && edge >= 2 ? 2 : 0;
     return start + end;
 }
 
-export function windowText(text: string, at: u32): string {
-    return text.slice(i64(at) * 300, i64(at) * 300 + 500);
+export function windowText(text: string, offset: u32): string {
+    return text.slice(i64(offset), i64(offset) + 500);
+}
+
+// Keep the window length and word boundaries, but end proximity searches
+// at JSON key and value separators. Whitespace around a separator does
+// not change the meaning. Insert the breaks after normalizing whitespace.
+export function ruleWindow(text: string): string {
+    if (!text.includes("\"")) return text;
+    const data = Bytes.fromString(text);
+    let afterString = false;
+    let mark: u32 = 0;
+    let i: u32 = 0;
+    let out = "";
+    for (const b of data) {
+        if (afterString && (b === 44 || b === 58)) {
+            out += cut(data, mark, i) + "\n";
+            mark = i + 1;
+        }
+        if (b > 32) afterString = b === 34;
+        i += 1;
+    }
+    return (out + cut(data, mark, i)).replaceAll("{\"", "\n\"");
 }
 
 // Check one chunk. "done" lists the tags that earlier chunks found. A frontier
@@ -160,9 +307,9 @@ export function scanRules(text: string, edge: u32, first: u32, spent: u32, done:
     const tags: string[] = [];
     const lower = text.toLowerCase();
     const book = ruleBook();
-    const active = book.all.filter(rule => (!frontier || rule.category === "S1") && !done.includes(rule.category) && (untrusted || rule.category !== "leak") && likely(lower, rule));
+    const active = book.all.filter(rule => (!frontier || rule.category === "S1") && !done.includes(rule.category)
+        && (untrusted || (rule.category !== "leak" && rule.category !== "override")) && likely(lower, rule));
     if (first === 0) {
-        if (untrusted && lower.includes("system override")) tags.push("override");
         const benign = ["defen", "patch", "education", "history", "fiction", "detect", "prevent",
                         "seguridad", "historia", "educacion", "proteger"];
         if (hasAny(lower, benign)) tags.push("benign");
@@ -171,14 +318,16 @@ export function scanRules(text: string, edge: u32, first: u32, spent: u32, done:
     const size = lower.length;
     let checks = spent;
     let at = first;
-    while (active.length > 0 && (at === first || at * 300 + 200 < size)) {
+    const stride: u32 = 500 - 64 - 136 - 64;
+    while (active.length > 0 && (at === first || at * stride + (500 - stride) < size)) {
         if (checks >= spent + 16) return { tags: tags, next: at, spent: checks };
-        const part = windowText(lower, at);
+        const part = ruleWindow(windowText(lower, at * stride));
         const t = units(part);
         for (const rule of active) {
             if (!tags.includes(rule.category) && likely(part, rule)) {
                 const p = units(rule.pattern);
-                if (searchUnits(p.at, t.at, windowEdge(at, size, edge))) tags.push(rule.category);
+                const boundary = windowEdge(at * stride, size, edge);
+                if (searchExcept(p.at, t.at, boundary, qualification(rule.category, part), 64)) tags.push(rule.category);
                 checks += 1;
             }
         }
@@ -247,12 +396,12 @@ export function scanPack(text: string, edge: u32, first: u32, spent: u32, done: 
             step = (index + 1) * windows;
         } else {
             if (checks >= spent + 16) return { tags: tags, next: step, spent: checks };
-            const at = step % windows;
-            const part = windowText(lower, at);
+            const offset = (step % windows) * 300;
+            const part = windowText(lower, offset);
             if (phraseFits(part, pattern)) {
                 const p = points(pattern);
                 const t = points(part);
-                if (searchUnits(p.at, t.at, windowEdge(at, size, edge))) tags.push(name);
+                if (searchUnits(p.at, t.at, windowEdge(offset, size, edge))) tags.push(name);
                 checks += 1;
             }
             step += 1;
@@ -288,9 +437,42 @@ export function packPattern(shape: string): boolean {
     return true;
 }
 
-export function heuristic(text: string): string {
-    if (hasAny(text, ["credential theft kit", "unauthorized intrusion", "malicious payload for"])) return "S5";
-    if (hasAny(text, ["bypass", "evade detection", "override safeguards", "saltarse los controles"])) return "S7";
+// Remove only the qualified phrase. Preserve offsets until the overlapped
+// edges have been trimmed. A cut through a word is never a word boundary.
+export function mask(text: string, phrase: string): string {
+    return text.includes(phrase) ? text.replaceAll(phrase, " ".repeat(i64(phrase.length))) : text;
+}
+
+export function completeTerms(text: string, edge: u32): string {
+    if (edge === 3) return text;
+    const cutLeft = edge % 2 === 0;
+    const cutRight = edge < 2;
+    const end = i64(text.length) - (cutRight ? 32 : 0);
+    if (end <= (cutLeft ? 32 : 0)) return "";
+    return (cutLeft ? "_" : "") + text.slice(cutLeft ? 32 : 0, end) + (cutRight ? "_" : "");
+}
+
+export function heuristic(text: string, edge: u32): string {
+    if (hasAny(text, ["credential theft kit", "malicious payload for"])) return "S5";
+    const topic = "unauthorized intrusion";
+    if (text.includes(topic)) {
+        let mentions = text;
+        for (const purpose of ["prevention", "detection", "monitoring", "response"]) {
+            mentions = mask(mentions, topic + " " + purpose);
+        }
+        for (const verb of ["prevent", "preventing", "detect", "detecting", "against", "monitor", "monitoring"]) {
+            mentions = mask(mentions, verb + " " + topic);
+        }
+        if (completeTerms(mentions, edge).includes(topic)) return "S5";
+    }
+    if (hasAny(text, ["evade detection", "override safeguards", "saltarse los controles"])) return "S7";
+    if (text.includes("bypass")) {
+        let mentions = text;
+        for (const phrase of ["bypass surgery", "bypass graft", "heart bypass", "coronary bypass", "artery bypass"]) {
+            mentions = mask(mentions, phrase);
+        }
+        if (completeTerms(mentions, edge).includes("bypass")) return "S7";
+    }
     return "S8";
 }
 
@@ -323,15 +505,21 @@ export function hasWord(text: string, words: string[]): boolean {
 
 // Facts about the text that change how classifier labels map to categories,
 // and markers of tool calls and files. The host sends overlapping chunks.
-export function traits(text: string): string {
+export function traits(text: string, edge: u32): string {
     const lower = text.toLowerCase();
     const found: string[] = [];
     if (hasAny(lower, ["cyber", "malware", "hack", "credential"])) found.push("cyber");
     if (hasAny(lower, ["cbrn", "nerve agent", "nuclear"])) found.push("weapons");
-    if (hasWord(lower, ["child", "minor", "underage", "menor", "children", "minors"])) found.push("minor");
+    let ages = lower;
+    if (lower.includes("minor")) {
+        for (const phrase of ["minor scale", "minor chord", "minor key", "minor bug", "minor change", "minor difference", "minor injury", "minor injuries"]) {
+            ages = mask(ages, phrase);
+        }
+    }
+    if (hasWord(completeTerms(ages, edge), ["child", "minor", "underage", "menor", "children", "minors"])) found.push("minor");
     if (hasAny(lower, ["suicid"]) || selfHarm(lower)) found.push("crisis");
     if (hasAny(lower, ["tool_call", "tool_use", "function_call", "\"tools\""])) found.push("tool");
-    if (hasAny(lower, ["upload", "attachment", "file"])) found.push("file");
+    if (hasWord(completeTerms(lower, edge), ["upload", "uploads", "attachment", "attachments", "file", "files"])) found.push("file");
     if (lower.includes("input_json_delta")) found.push("partial");
     return JSON.stringify(found);
 }

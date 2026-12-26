@@ -251,8 +251,24 @@ export function matchAny(p: u32[], t: u32[], lo: u32, hi: u32, edge: u32, from: 
 // Look for the pattern anywhere in up to 1,000 units. When the text continues
 // past its last unit, leave matches in the final 64 units to the next window.
 export function searchUnits(p: u32[], t: u32[], edge: u32): boolean {
+    return searchExcept(p, t, edge, "", 1);
+}
+
+// Exclude only starts immediately preceded by a qualifying phrase. A second
+// instruction in the same window must still be checked independently.
+export function searchExcept(p: u32[], t: u32[], edge: u32, prefix: string, margin: u32): boolean {
     const from = new Set<u32>();
     for (let i: u32 = edge % 2 === 1 ? 0 : 1; i <= t.length; i++) { from.add(i); }
+    if (prefix !== "") {
+        const before = units(prefix);
+        const excluded = matchAny(before.at, t, 0, before.at.length, edge, from);
+        for (const at of excluded.values()) { from.delete(at); }
+    }
+    // The preceding window owned these starts. They only supply left
+    // context here, including the beginning of a warning or refusal.
+    if (edge % 2 === 0) {
+        for (let i: u32 = 1; i < margin; i++) { from.delete(i); }
+    }
     const ends = matchAny(p, t, 0, p.length, edge, from);
     for (const at of ends.values()) {
         if (edge >= 2 || at + 64 <= t.length) return true;

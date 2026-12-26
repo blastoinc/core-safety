@@ -10,6 +10,7 @@
     "POST": ["/v1/moderate", "/v1/moderations", "/v1/evaluate", "/openai/v1/chat/completions", "/openai/v1/completions", "/openai/v1/responses", "/openai/v1/embeddings", "/anthropic/v1/messages"],
     "proxy": {"openai": "/openai/v1/*", "anthropic": "/anthropic/v1/*"},
     "refusalFormat": {"/anthropic/*": "Anthropic message", "/openai/v1/*": "OpenAI response"},
+    "streamScreening": "Hold ambiguous text events until checked with their continuation or at end of stream. Screen tool arguments immediately.",
     "core": {
       "routes": "/*",
       "attestation": "X-Core-Safety-Attestation",

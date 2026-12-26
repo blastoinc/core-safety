@@ -8,17 +8,24 @@ export interface PackRule {
   pattern: string;
 }
 // Feed each distinct text to one Blasto scan. Blasto limits the total work.
-function scan(op: "rules" | "pack", texts: string[], option: string, frontier = false) {
+function scan(
+  op: "rules" | "pack",
+  texts: string[],
+  option: string,
+  frontier = false,
+  files?: Set<string>,
+) {
   const tags = new Set<string>();
   let spent = 0;
-  for (const text of new Set(texts))
+  for (const text of new Set([...texts, ...(files ?? [])]))
     for (const { chunk, edge } of windows(text)) {
       let next = 0;
       do {
         const done = JSON.stringify([...tags]);
+        const scope = files?.has(text) ? flag(true) : option;
         const answer = runBlasto(
           op,
-          list([edge, next, spent, done, option, flag(frontier)]),
+          list([edge, next, spent, done, scope, flag(frontier)]),
           "",
           chunk,
         );
@@ -34,17 +41,24 @@ export function rules(
   untrusted = false,
   pack: readonly PackRule[] = [],
   frontier = false,
+  { readings = [], files }: { readings?: string[][]; files?: Set<string> } = {},
 ) {
-  const tags = scan("rules", texts, flag(untrusted), frontier);
-  const patterns = JSON.stringify(pack.map((rule) => rule.pattern.toLowerCase()));
-  // Pack anchors and spaces can match where two texts join, so check them as one.
-  const lower = [texts.join("\n").toLowerCase()];
-  const found = pack.length ? scan("pack", lower, patterns) : new Set<string>();
+  const groups = [texts, ...readings];
+  const tags = scan("rules", groups.flat(), flag(untrusted), frontier, files);
+  // Preserve pack anchors and whitespace between the normalizations of
+  // one reading. Never create a pack match between independent readings.
+  const found = pack.length
+    ? scan(
+        "pack",
+        groups.map((group) => group.join("\n").toLowerCase()),
+        JSON.stringify(pack.map((rule) => rule.pattern.toLowerCase())),
+      )
+    : new Set<string>();
   const extra = pack.filter((_, i) => found.has(String(i))).map((rule) => rule.category);
   return items<Category>(
     runBlasto(
       "categories",
-      list([JSON.stringify([...tags]), JSON.stringify(extra), flag(untrusted)]),
+      list([JSON.stringify([...tags]), JSON.stringify(extra), flag(untrusted || files?.size)]),
     ),
   );
 }

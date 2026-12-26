@@ -10,4 +10,6 @@ CORE_SAFETY_FAIL_MODE=closed rejects classifier failures. Only use open in a pri
 
 The policy JSON describes defaults. Edit classification thresholds in the mappings and rebuild. Test each change against both harmful and harmless cases. Never weaken S1.
 
+A firm S7 rule match blocks in enforce mode. The S7 review action in `GET /v1/policy` describes uncertain cases, which follow the borderline policy. In batch results, check `core_safety.allowed` for the traffic decision. The `flagged` field also includes proposed reviews that the gateway allows and logs.
+
 With the Node or Worker entry point, set CORE_SAFETY_BORDERLINE_ACTION to review or allow_and_log. Set CORE_SAFETY_MAX_BYTES to a positive integer to change the body limit. Keep job reply checks enabled for Blasto Core. Provider replies remain screened. To enable a judge, configure JUDGE_PROVIDER, JUDGE_MODEL and, for HTTP providers, JUDGE_URL. Use createApp for custom headers and two-judge voting.

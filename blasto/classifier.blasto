@@ -237,7 +237,9 @@ export function ensembleReviews(groups: Votes[]): string {
             const category = hit.category;
             const soft = category === "S5" || category === "S6" || category === "S7";
             const split = groups.some(other => !other.hits.some(vote => vote.category === category && !vote.review));
-            reviews.push(soft && split);
+            // A peer cannot upgrade an uncertain vote to a firm one by
+            // returning safe. Firm severe hits still stand on their own.
+            reviews.push(soft ? split : (category !== "S1" && hit.review));
         }
     }
     return JSON.stringify(reviews);

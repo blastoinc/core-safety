@@ -75,8 +75,17 @@ export function engine(o: Options = {}) {
     if (pack) fresh(pack);
     const start = performance.now(),
       decision_id = crypto.randomUUID();
-    const { normalized, parts, flags, decoded } = normalize(input.text);
-    const found = rules(parts, input.untrusted, extra, input.frontier);
+    // One decision, one model call and one history update, even for multiple
+    // readings. Never normalize the end of one reading into the next.
+    const originals = [...new Set([input.text, ...(input.readings ?? [])])];
+    const byText = new Map(originals.map((text) => [text, normalize(text)]));
+    const views = [...byText.values()];
+    const reading = (text: string) => byText.get(text) ?? normalize(text);
+    const flags = [...new Set(views.flatMap((view) => view.flags))];
+    const found = rules(views[0].parts, input.untrusted, extra, input.frontier, {
+      readings: views.slice(1).map((view) => view.parts),
+      files: new Set((input.attachments ?? []).flatMap((text) => reading(text).parts)),
+    });
     let match: string | null = null;
     if (o.hash && !found.includes("S1")) {
       const bodies = input.files?.length
@@ -87,7 +96,7 @@ export function engine(o: Options = {}) {
         if (match !== null) break;
       }
     }
-    const turn = signals(decoded);
+    const turn = signals((input.turnTexts ?? originals).map((text) => reading(text).decoded));
     const tracked = yes(
       runBlasto(
         "turn-needed",
@@ -98,7 +107,7 @@ export function engine(o: Options = {}) {
       ? await deadline(track(store, input.id as string, turn), timeout)
       : undefined;
     // Check the original text because normalization can turn punctuation into letters.
-    const hasContent = /[^\s\p{P}]/u.test(input.text);
+    const hasContent = originals.some((text) => /[^\s\p{P}]/u.test(text));
     const triage = ask<{ rules: Category[]; flags: string[]; classify: boolean }>(
       "triage",
       [
@@ -129,8 +138,8 @@ export function engine(o: Options = {}) {
       direction: input.direction,
       untrusted: input.untrusted,
       caller: input.caller,
-      text: normalized,
-      original: input.text,
+      text: views.map((view) => view.normalized).join("\n"),
+      original: originals.join("\n"),
       context: past?.context,
     };
     if (triage.classify) {
