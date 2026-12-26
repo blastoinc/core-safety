@@ -44,17 +44,6 @@
         "preserveChecks": ["prefilters", "rules", "configuredHashes", "S1"],
         "unauthenticated": "full screening",
         "overLimit": 413
-      },
-      "frontierModels": {
-        "routes": "Core routes that need screening, and GET /api/jobs/{id} JSON replies",
-        "companies": ["anthropic", "xai", "openai"],
-        "headers": ["X-Blasto-Provider", "X-Blasto-Model"],
-        "requestFields": ["provider", "backend", "model", "payload.provider", "payload.backend", "payload.model"],
-        "jobReplyFields": ["provider", "backend", "model", "payload.provider", "payload.backend", "payload.model", "job.provider", "job.backend", "job.model"],
-        "requires": "Every source that names a provider or model names the same company. Content is empty or a JSON object.",
-        "preserveChecks": ["configuredHashes", "S1"],
-        "attestation": {"screened": false, "path_type": "fast"},
-        "otherwise": "full screening"
       }
     }
   },
