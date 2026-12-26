@@ -109,7 +109,7 @@ export function* steps<T extends { used: number }>(
 }
 export function traits(text: string) {
   const found = new Set<string>();
-  for (const { chunk } of windows(text, 65536, 64))
-    for (const trait of items(runBlasto("traits", "", "", chunk))) found.add(trait);
+  for (const { chunk, edge } of windows(text, 65536, 512))
+    for (const trait of items(runBlasto("traits", "", String(edge), chunk))) found.add(trait);
   return found;
 }

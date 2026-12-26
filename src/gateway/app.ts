@@ -1,10 +1,10 @@
 import policy from "../../policies/default-policy.json" with { type: "json" };
-import { direction, flatten, moderate, refused } from "../api/moderation.js";
+import { direction, documentReadings, moderate, refused } from "../api/moderation.js";
 import { runBlasto } from "../blasto-runtime.js";
 import { generateKeys, jwks, sign, strip } from "../engine/attestation/ed25519.js";
 import type { BundleInfo } from "../engine/bundles/store.js";
 import { type Decision, engine, type Options } from "../engine/combine/decision.js";
-import { extract } from "../engine/prefilter/upload-extractor.js";
+import { uploadReadings } from "../engine/prefilter/upload-extractor.js";
 import { deadline, type Input } from "../engine/types.js";
 import { ask, flag, json, limits, list, oneOf, policyDefaults, traits, yes } from "../host.js";
 import { screenStream } from "../proxy/provider.js";
@@ -52,11 +52,13 @@ async function read(body: ReadableStream<Uint8Array> | null, max: number) {
   return buf;
 }
 function unpack(raw: string) {
+  let value: unknown;
   try {
-    return `${flatten(JSON.parse(raw))}\n${raw}`;
+    value = JSON.parse(raw);
   } catch {
-    return raw;
+    return { readings: [], attachments: [], turnTexts: [raw] };
   }
+  return documentReadings(value);
 }
 // Copy only the fields that can name a model. Blasto decides what they mean.
 function names(raw: string, reply: boolean) {
@@ -209,17 +211,22 @@ export function createApp(o: Config = {}) {
     if (!plan.skip) {
       const exempt = frontier(route, headers, new TextDecoder().decode(bytes));
       screened = !exempt;
-      const raw = extract(bytes, mime, limit).text;
+      const [raw, ...additional] = uploadReadings(bytes, mime, limit);
       const files: Uint8Array[] = [];
       if (mime.toLowerCase().startsWith("multipart/form-data")) {
         const form = await new Response(bytes, { headers: { "content-type": mime } }).formData();
         for (const entry of form.values())
           if (typeof entry !== "string") files.push(new Uint8Array(await entry.arrayBuffer()));
       }
-      const text = `${unpack(raw)}\n${decodeQuery(url)}`;
-      const kind = direction(text, plan.report);
+      const doc = unpack(raw);
+      const extra = [...additional, ...url.searchParams.values()];
+      const readings = [...doc.readings, ...extra];
+      const kind = direction([raw, ...readings].join("\n"), plan.report);
       const d = await check({
-        text,
+        text: raw,
+        readings,
+        turnTexts: [...doc.turnTexts, ...extra],
+        attachments: doc.attachments,
         bytes,
         files,
         id: plan.id ?? undefined,
@@ -228,7 +235,7 @@ export function createApp(o: Config = {}) {
         caller: plan.caller,
         machine: plan.machine,
         frontier: exempt,
-        untrusted: yes(runBlasto("untrusted", mime, flag(traits(path + raw).has("file")))),
+        untrusted: yes(runBlasto("untrusted", mime, flag(traits(path).has("file")))),
       });
       if (!d.allowed) {
         const denial = ask<{ style: string; pause: boolean }>(
@@ -272,7 +279,8 @@ export function createApp(o: Config = {}) {
     const data = await read(res.body, limit),
       raw = new TextDecoder().decode(data);
     const d = await check({
-      text: unpack(raw),
+      text: raw,
+      ...unpack(raw),
       bytes: data,
       direction: direction(raw, true),
       route: plan.route,
@@ -310,7 +318,4 @@ function wantsStream(raw: string) {
   } catch {
     return false;
   }
-}
-function decodeQuery(url: URL) {
-  return [...url.searchParams.values()].join(" ");
 }

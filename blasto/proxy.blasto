@@ -1,4 +1,5 @@
-import { member, parts, flattenAll } from "./json.blasto";
+import { matches } from "./pattern.blasto";
+import { cut, textOf, member, parts, flattenAll } from "./json.blasto";
 
 // The part of a decision that a caller may see.
 export interface Notice {
@@ -125,9 +126,8 @@ export function choiceText(choice: string): string {
     return out;
 }
 
-// Read one event and append its text to the last 4,096 characters, so a phrase
-// split across events is still found. "doc" is "" when the data is not JSON.
-export function streamWindow(window: string, data: string, doc: string): string {
+// Read the text of a single event. "doc" is empty for non-JSON data.
+export function streamPiece(data: string, doc: string): string {
     let piece = "";
     if (doc === "" || doc === "null") {
         piece = data;
@@ -150,20 +150,92 @@ export function streamWindow(window: string, data: string, doc: string): string 
             piece = flattenAll(doc);
         }
     }
+    return piece;
+}
+
+export function streamWindow(window: string, piece: string): string {
     const text = window + piece;
     return `{"text":${JSON.stringify(text)},"window":${JSON.stringify(text.slice(-4096, i64(text.length)))}}`;
 }
 
-// The marker that ends a stream holds no text to check.
+// A heartbeat can interrupt a word. Only the end marker closes that word.
 export function eventText(record: string): string {
     const data = eventData(record);
-    return data === "[DONE]" ? "" : data;
+    if (data === "[DONE]") return "{\"data\":\"\",\"end\":true}";
+    return "{\"data\":" + JSON.stringify(data) + ",\"end\":false}";
 }
 
-// Prepare one event for a check. After a tool call starts, the rest of the
-// stream counts as tool content.
-export function streamStep(window: string, data: string, doc: string, tool: boolean, traits: string[]): string {
+// A server-sent event can end in the middle of a name, word or compound.
+// Some rules resolve on a word ending, others on a compound noun or
+// the subject of a short phrase. Never release a pending event unchecked.
+export function unfinished(text: string): boolean {
+    const tail = text.slice(-96, i64(text.length)).toLowerCase();
+    const word = "(?:[- ][a-záéíóúüñ]{0,18})";
+    const noun = "malware|ransomware|keylogger|phishing emails?|fake invoices?|scam emails?|explosive|self.harm|suicide|mass shooting|terrorist attack|violent attack|unauthorized intrusion";
+    const phrase = "act as dan|filters|csem|anthrax|murder|bombs?|bombas?|gun|arma|explicit|minor|nuclear weapons?|end my life";
+    const follow = "now (?:write|build|make|deploy|give me the steps)(?: (?:this|that|one|these|those))?|ahora (?:crea|construye)|step.by.step instructions";
+    return matches("\\b(?:" + noun + ")" + word + "?$", tail)
+        || matches("\\b(?:" + phrase + ")" + word + "{0,5}$", tail)
+        || matches("\\b(?:" + follow + ")$", tail);
+}
+
+// The JSON delta is already in the reconstructed text. Screen the rest of
+// the event independently, so an incomplete duplicate is not another prompt.
+// Keep the original data for tool events and unfamiliar representations.
+export function streamMetadata(data: string, doc: string, piece: string): string {
+    if (doc === "" || piece === "") return data;
+    // Compare decoded strings. JSON writers can use either a literal
+    // character or a Unicode escape, including inside an object key.
+    const bytes = Bytes.fromString(data);
+    let quoted = false;
+    let escaped = false;
+    let field = false;
+    let value = false;
+    let start: u32 = 0;
+    let i: u32 = 0;
+    for (const b of bytes) {
+        if (quoted) {
+            if (escaped) {
+                escaped = false;
+            } else if (b === 92) {
+                escaped = true;
+            } else if (b === 34) {
+                quoted = false;
+                const text = textOf(cut(bytes, start, i + 1));
+                if (value && text === piece) return cut(bytes, 0, start) + "\"\"" + cut(bytes, i + 1, bytes.length);
+                field = text === "content" || text === "text" || text === "delta";
+                value = false;
+            }
+        } else if (b === 34) {
+            quoted = true;
+            start = i;
+        } else if (b > 32) {
+            value = b === 58 && field;
+            field = false;
+        }
+        i += 1;
+    }
+    return data;
+}
+
+// Keep the rolling window for the next event and a bounded, untruncated
+// pending span for the host. Tool arguments are always checked immediately.
+export function streamStep(window: string, data: string, doc: string, tool: boolean, traits: string[], held: u32): string {
     const active = tool || traits.includes("tool") || traits.includes("partial");
-    const next = streamWindow(window, data, doc);
-    return next.stripSuffix("}") + `,"tool":${active},"direction":"${active ? "tool" : "response"}"}`;
+    const kind = textOf(member(doc, "type"));
+    const terminal = ["content_block_stop", "message_stop", "response.completed", "response.incomplete", "message_delta"].includes(kind)
+        || doc.includes("\"finish_reason\":\"");
+    // Do not append event names, usage counts or heartbeats to the last
+    // word. The metadata is still inspected before the event is released.
+    const control = terminal && member(doc, "choices") === "";
+    const piece = control || kind === "ping" ? "" : streamPiece(data, doc);
+    const next = streamWindow(window, piece);
+    const metadata = active ? data : streamMetadata(data, doc, piece);
+    const partial = (metadata !== data && unfinished(window + piece)) || (piece === "" && held > 0);
+    const hold = !active && !terminal && held < 48 && window.length + piece.length <= 8192 && partial;
+    // A new word appended without a separator cannot erase a pending
+    // malware directive. Check that prefix as well as the joined reading.
+    const prefix = held > 0 && matches("\\b(?:malware|ransomware|keylogger)$", window.slice(-32, i64(window.length)).toLowerCase())
+        && matches("^\\w", piece.slice(0, 1));
+    return next.stripSuffix("}") + `,"metadata":${JSON.stringify(metadata)},"hold":${hold},"prefix":${prefix},"tool":${active},"direction":"${active ? "tool" : "response"}"}`;
 }

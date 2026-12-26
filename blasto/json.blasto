@@ -83,10 +83,11 @@ export function onlyFields(doc: string, names: string[]): boolean {
 
 export interface Flat { used: u32; text: string; }
 
-// Keep every value and drop the keys and punctuation. Commas become spaces.
+// Keep every value and drop the keys. For screening, retain the JSON value
+// boundary even after removing the keys. Stream fragments still use spaces.
 // If the document continues, stop after the last complete token. A longer
 // string is split between escapes and counts as a value.
-export function flattenPart(doc: string, last: boolean, inside: boolean): Flat {
+export function flattenPart(doc: string, last: boolean, inside: boolean, fields: boolean): Flat {
     const data = Bytes.fromString(doc);
     let out = "";
     let quoted = inside;
@@ -125,7 +126,7 @@ export function flattenPart(doc: string, last: boolean, inside: boolean): Flat {
                 quoted = true;
                 start = i + 1;
             } else if (mark) {
-                if (b === 44) out += " ";
+                if (b === 44) out += fields ? "\",\"" : " ";
                 used = i + 1;
             } else if (!word) {
                 word = true;
@@ -185,14 +186,14 @@ export function closes(doc: string): i64 {
 }
 
 // Flatten one chunk of a document and report where to resume.
-export function flattenStep(doc: string, last: boolean, inside: boolean): string {
+export function flattenStep(doc: string, last: boolean, inside: boolean, fields: boolean): string {
     let used: u32 = 0;
     let text = "";
     let open = false;
     const data = Bytes.fromString(doc);
     const quote = inside ? closes(doc) : -1;
     if (!inside || (quote >= 0 && (last || quote + 1 < i64(data.length)))) {
-        const flat = flattenPart(doc, last, inside);
+        const flat = flattenPart(doc, last, inside, fields);
         used = flat.used;
         text = flat.text;
     }
@@ -209,7 +210,7 @@ export function flattenStep(doc: string, last: boolean, inside: boolean): string
 }
 
 export function flattenAll(doc: string): string {
-    const flat = flattenPart(doc, true, false);
+    const flat = flattenPart(doc, true, false, false);
     return flat.text;
 }
 

@@ -1,5 +1,5 @@
 import { runBlasto } from "../../blasto-runtime.js";
-import { flag, parse, windows } from "../../host.js";
+import { flag, list, parse, windows } from "../../host.js";
 import type { Category } from "../types.js";
 export interface Store {
   get(id: string): Promise<Category[]>;
@@ -23,29 +23,42 @@ export class MemoryStore implements Store {
 export interface Signals {
   topics: string[];
   escalates: boolean;
+  assignment: boolean;
   prior: Category | "";
 }
-// Combine the signals from every chunk. The first request to act sets the prior topic.
-export function signals(text: string) {
-  const all: Signals = { topics: [], escalates: false, prior: "" };
-  for (const { chunk } of windows(text, 32768, 8192)) {
-    const part = parse<Signals>(runBlasto("signals", "", "", chunk), {
-      topics: "list",
-      escalates: "flag",
-      prior: "text",
-    });
-    all.topics.push(...part.topics);
-    if (part.escalates && !all.escalates) all.prior = part.prior;
-    all.escalates ||= part.escalates;
-  }
+// Combine signals across chunks without joining unrelated readings.
+export function signals(texts: string | string[]) {
+  const all: Signals = { topics: [], escalates: false, assignment: false, prior: "" };
+  for (const text of typeof texts === "string" ? [texts] : texts)
+    for (const { chunk, edge } of windows(text, 32768, 8192)) {
+      const part = parse<Signals>(runBlasto("signals", "", String(edge), chunk), {
+        topics: "list",
+        escalates: "flag",
+        assignment: "flag",
+        prior: "text",
+      });
+      all.topics.push(...part.topics);
+      if (part.prior && !all.prior) all.prior = part.prior;
+      all.escalates ||= part.escalates;
+      all.assignment ||= part.assignment;
+    }
   all.topics = [...new Set(all.topics)];
   return all;
 }
-export async function track(store: Store, id: string, { topics, escalates }: Signals) {
-  const context = await store.get(id);
-  const { tags, target } = parse<{ tags: Category[]; target: Category | "" }>(
-    runBlasto("turn", JSON.stringify(context), JSON.stringify(topics), flag(escalates)),
-    { tags: "list", target: "text" },
+export async function track(store: Store, id: string, { topics, escalates, assignment }: Signals) {
+  const past = await store.get(id);
+  const { context, tags, target } = parse<{
+    context: Category[];
+    tags: Category[];
+    target: Category | "";
+  }>(
+    runBlasto(
+      "turn",
+      JSON.stringify(past),
+      JSON.stringify(topics),
+      list([flag(escalates), flag(assignment)]),
+    ),
+    { context: "list", tags: "list", target: "text" },
   );
   await store.set(id, tags);
   return { context, target };

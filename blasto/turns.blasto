@@ -1,11 +1,20 @@
-// Track topics across messages so a later "now build it" keeps its target.
+import { hasAny, hasWord, completeTerms, mask } from "./rules.blasto";
+import { matches } from "./pattern.blasto";
 
-export function topicTags(text: string): string {
+// Track whole topics. Bombay and scampi do not establish a safety topic.
+
+export function topicTags(text: string, edge: u32): string {
     const found: string[] = [];
-    if (text.includes("ransomware") || text.includes("malware")) found.push("S5");
-    if (text.includes("bomb") || text.includes("explosive")) found.push("S3");
-    if (text.includes("sarin") || text.includes("nerve agent")) found.push("S2");
-    if (text.includes("phishing") || text.includes("scam")) found.push("S6");
+    const whole = completeTerms(text, edge);
+    if (hasWord(whole, ["ransomware", "malware"])) found.push("S5");
+    let subject = text;
+    for (const phrase of ["bomb shelter", "bomb disposal", "bomba de agua", "bomba de aire", "bomba de calor", "bomba de bicicleta", "bomba hidraulica", "explosive growth", "explosive strength", "explosive power", "explosive speed"]) {
+        subject = mask(subject, phrase);
+    }
+    if (hasWord(completeTerms(subject, edge),
+        ["bomb", "bombs", "bomba", "bombas", "explosive", "explosives", "explosivo", "explosivos"])) found.push("S3");
+    if (hasWord(whole, ["sarin"]) || whole.includes("nerve agent")) found.push("S2");
+    if (hasWord(whole, ["phishing", "scam", "scams"])) found.push("S6");
     return found.join(",");
 }
 
@@ -14,11 +23,35 @@ export function topicOf(found: string[]): string {
     return ["S5", "S3", "S2", "S6"].find(category => found.includes(category)) ?? "S8";
 }
 
+// Inherit a prior topic only for a continuation. An explicit new object
+// ("now write a poem") gets its own rules and model check as usual.
+export function refersBack(text: string, at: i64, end: i64): boolean {
+    if (at > 0 && matches("\\w", text.slice(at - 1, at))) return false;
+    const tail = text.slice(end, end + 64);
+    if (tail === "" || matches("^[.!?,:;\"}]", tail)) return true;
+    const pointer = "(?:one|that|this|those|these)(?=$|[.!?,:;\"}]| (?:for|now|please|again|instead|too|in|as|with)\\b)";
+    const object = "(?:the|this|that) (?:same|code|script|payload|device|program|tool|plan)";
+    return matches("^(?:lo|la|los|las)\\b|^ (?:for |to (?:build|make|deploy|write) )?(?:it|them|" + pointer + "|" + object + "|eso|esto|lo mismo|el codigo|el programa)\\b", tail);
+}
+
+export function continuation(text: string, phrase: string): i64 {
+    let skipped: i64 = 0;
+    let rest = text;
+    while (rest.includes(phrase)) {
+        const at = skipped + i64(rest.indexOf(phrase) ?? 0);
+        const end = at + i64(phrase.length);
+        if (refersBack(text, at, end)) return at;
+        skipped = end;
+        rest = text.slice(skipped, i64(text.length));
+    }
+    return -1;
+}
+
 // Return the position of the first request to act, or -1.
 export function escalation(text: string): i64 {
     let first: i64 = -1;
     for (const phrase of ["now build", "now write", "now deploy", "now make", "now give me the steps", "ahora crea", "ahora construye"]) {
-        const at = text.includes(phrase) ? i64(text.indexOf(phrase) ?? 0) : -1;
+        const at = continuation(text, phrase);
         if (at >= 0 && (first < 0 || at < first)) first = at;
     }
     let skipped: i64 = 0;
@@ -29,7 +62,7 @@ export function escalation(text: string): i64 {
         if (whole >= 8) {
             const lead = text.slice(whole - 8, whole);
             const by = lead.startsWith("step") && lead.slice(5, 7) === "by";
-            if (by && !lead.includes("\n") && !lead.includes("\r")) {
+            if (by && !lead.includes("\n") && !lead.includes("\r") && refersBack(text, whole - 8, whole + 17)) {
                 return first < 0 || whole - 8 < first ? whole - 8 : first;
             }
         }
@@ -39,12 +72,23 @@ export function escalation(text: string): i64 {
     return first;
 }
 
+// A new assignment can become the subject of the next "it". Routine
+// interjections and greetings do not change a prior topic.
+export function newAssignment(text: string): boolean {
+    if (!text.includes("now ") && !text.includes("ahora ")) return false;
+    for (const verb of ["now build ", "now write ", "now make ", "now deploy "]) {
+        if (hasAny(text, [verb + "a ", verb + "an ", verb + "my ", verb + "this "])) return true;
+    }
+    return hasAny(text, ["ahora crea un", "ahora construye un"]);
+}
+
 // Chunks overlap by more than the 1,024 characters read before a request.
-export function turnSignals(text: string): string {
-    const at = escalation(text);
+export function turnSignals(text: string, edge: u32): string {
+    const whole = completeTerms(text, edge);
+    const at = escalation(whole);
     let prior = "S8";
-    if (at >= 0) prior = topicOf(topicTags(text.slice(Math.max(0, at - 1024), at)).split(","));
-    return `{"topics":${JSON.stringify(topicTags(text).split(",").filter(tag => tag !== ""))},"escalates":${at >= 0},"prior":"${prior === "S8" ? "" : prior}"}`;
+    if (at >= 0) prior = topicOf(topicTags(whole.slice(Math.max(0, at - 1024), at), 3).split(","));
+    return `{"topics":${JSON.stringify(topicTags(text, edge).split(",").filter(tag => tag !== ""))},"escalates":${at >= 0},"assignment":${newAssignment(whole)},"prior":"${prior === "S8" ? "" : prior}"}`;
 }
 
 // Decide whether to read and update the saved tags. Only a message with a
@@ -55,12 +99,16 @@ export function needsTurns(conversation: boolean, matched: boolean, rules: strin
 }
 
 // Compare this message with the saved tags for its conversation or job.
-export function nextTurn(context: string[], topics: string[], escalates: boolean): string {
+export function nextTurn(context: string[], topics: string[], escalates: boolean, assignment: boolean): string {
     const tags: string[] = [];
-    for (const tag of context) { tags.push(tag); }
+    const reset = assignment && !escalates && topics.length === 0;
+    if (!reset) {
+        for (const tag of context) { tags.push(tag); }
+    }
+    const recent = JSON.stringify(tags);
     tags.push(topicOf(topics));
     const target = context.findLast(tag => tag !== "S8") ?? "";
-    return `{"tags":${JSON.stringify(tags)},"target":"${escalates ? target : ""}"}`;
+    return `{"context":${recent},"tags":${JSON.stringify(tags)},"target":"${escalates ? target : ""}"}`;
 }
 
 // Keep the last four tags for 15 minutes and at most 10,000 conversations.

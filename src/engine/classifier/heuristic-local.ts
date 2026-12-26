@@ -5,8 +5,8 @@ export const local: SafetyClassifierBackend = {
   name: "heuristic-local",
   async classify({ text }) {
     const found = new Set<string>();
-    for (const { chunk } of windows(text, 65536, 128))
-      found.add(runBlasto("classify", "", "", chunk));
+    for (const { chunk, edge } of windows(text, 65536, 512))
+      found.add(runBlasto("classify", "", String(edge), chunk));
     return items(runBlasto("heuristic", JSON.stringify([...found])));
   },
 };

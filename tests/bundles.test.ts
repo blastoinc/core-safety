@@ -183,7 +183,8 @@ it("imports offline, syncs signed exports atomically and serves the verified sna
       ),
     ).rejects.toThrow();
     expect(await readFile(store, "utf8")).toBe(before);
-    expect(await command(["bundle-status", "--public-key", String(jwk.x)], env)).toEqual(status);
+    // The generated base64url value can start with a dash.
+    expect(await command(["bundle-status", `--public-key=${jwk.x}`], env)).toEqual(status);
     const app = await server({
       ...env,
       CORE_SAFETY_MODE: "shadow",

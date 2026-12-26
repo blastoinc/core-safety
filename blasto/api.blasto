@@ -3,11 +3,17 @@ import { textOf } from "./json.blasto";
 // Values travel as a list of texts. "true" means yes and "" means no or absent.
 
 // Decide how to check a /v1/moderate or /v1/evaluate request.
-// Attached files and text marked untrusted get the stricter rules.
-export function moderationPlan(tool: boolean, direction: string, response: boolean, conversation: string, files: boolean, untrusted: boolean): string {
+// Explicitly untrusted requests apply the stricter rules to every field.
+// Otherwise, apply them only to the attachment readings.
+export function moderationPlan(tool: boolean, direction: string, response: boolean, conversation: string, untrusted: boolean): string {
     const kind = tool || direction === "tool" ? "tool" : (response || direction === "response" ? "response" : "request");
     const id = conversation === "" ? "null" : JSON.stringify("conversation:" + textOf(conversation));
-    return `{"direction":"${kind}","id":${id},"untrusted":${files || untrusted}}`;
+    return `{"direction":"${kind}","id":${id},"untrusted":${untrusted}}`;
+}
+
+// The host extracts these values while reading arbitrary JSON shapes.
+export function documentFields(): string {
+    return `{"keys":["file","files","file_data","file_content","attachment","attachments","upload","uploads"],"types":["file","input_file","document","attachment","upload"],"ids":["conversation_id","job_id","request_id","model"]}`;
 }
 
 // Report results with the OpenAI moderation labels. "decision" is the full
