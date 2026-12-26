@@ -62,8 +62,8 @@ export function engine(o: Options = {}) {
   const extra = pack ? compile(pack) : [];
   const store = o.store ?? new MemoryStore(),
     model = o.backend ?? backend(defaults.local);
-  const mode = o.mode ?? defaults.mode,
-    failMode = o.failMode ?? defaults.failMode,
+  const mode = o.mode ?? "enforce",
+    failMode = o.failMode ?? "closed",
     judges = o.judges ?? [],
     timeout = o.timeout ?? limits.classifier;
   if (judges.length && !yes(runBlasto("judge-limit", String(judges.length))))

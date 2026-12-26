@@ -516,7 +516,7 @@ test(borderline("other", "S1") === "block");
 
 // Read the settings that a deployment starts with.
 function start(env: string, name: string, ai: boolean): string {
-    const policy = `{"mode":"enforce","failMode":"open","cloudflare":"cloud","local":"here"}`;
+    const policy = `{"mode":"enforce","failMode":"closed","cloudflare":"cloud","local":"here"}`;
     return textOf(member(settings(env, policy, "", ai), name));
 }
 
@@ -528,11 +528,15 @@ test(start("{}", "backend", false) === "here");
 test(start("{}", "backend", true) === "cloud");
 test(start(`{"mode":""}`, "error", false) === "Invalid policy");
 test(start(`{"mode":"shadow"}`, "mode", false) === "shadow");
+test(start(`{"failMode":"open"}`, "failMode", false) === "open");
 test(start(`{"judge":"openai","judgeUrl":""}`, "error", false) === "Missing judge URL");
 test(member(settings("{}", "{}", "", false), "egress") === "true");
 test(member(settings(`{"egress":"false"}`, "{}", "", false), "egress") === "false");
 test(start("{}", "other", false) === "");
 test(textOf(member(settings("{}", "{}", "", false), "error")) === "Invalid policy");
+test(textOf(member(settings("{}", `{"mode":"shadow","failMode":"closed"}`, "", false), "error")) === "Invalid policy");
+test(textOf(member(settings("{}", `{"mode":"enforce","failMode":"open"}`, "", false), "error")) === "Invalid policy");
+test(textOf(member(settings(`{"mode":"shadow"}`, `{"mode":"shadow","failMode":"closed"}`, "", false), "error")) === "Invalid policy");
 test(limits(maxUpload()) === `{"upload":10485760,"event":1048576,"classifier":10000,"judge":3000}`);
 test(moderationPlan(false, "", false, "", true, false) === `{"direction":"request","id":null,"untrusted":true}`);
 test(moderationPlan(false, "response", false, "\"a\"", false, false) === `{"direction":"response","id":"conversation:a","untrusted":false}`);

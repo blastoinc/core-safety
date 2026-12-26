@@ -43,6 +43,7 @@
   },
   "policy": "policies/default-policy.json",
   "defaultMode": "enforce",
+  "defaultFailMode": "closed",
   "blastoCore": {"frontDoor": "always_on", "mode": "enforce"},
   "thirdParty": {"adoption": "optional", "evaluationOnly": "CORE_SAFETY_MODE=shadow"},
   "decisions": ["allow", "review", "block", "safe_response", "shadow_log"],

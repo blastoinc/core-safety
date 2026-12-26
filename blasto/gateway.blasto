@@ -291,14 +291,19 @@ export function setting(env: string, name: string, fallback: string): string {
 
 // Fill in the defaults and check the result. "env" holds the settings that are
 // present and "policy" is the policy file. "error" is "" when all are valid.
+// The shipped defaults stay enforce and closed. A policy file that changes
+// them is invalid. Operators can still set mode or failMode in env.
 export function settings(env: string, policy: string, maxBytes: string, ai: boolean): string {
-    const mode = setting(env, "mode", textOf(member(policy, "mode")));
+    const policyMode = textOf(member(policy, "mode"));
+    const policyFail = textOf(member(policy, "failMode"));
+    const mode = setting(env, "mode", "enforce");
     const failMode = setting(env, "failMode", "closed");
     const borderline = setting(env, "borderline", "allow_and_log");
     const judge = setting(env, "judge", "");
     const backend = setting(env, "backend", textOf(member(policy, ai ? "cloudflare" : "local")));
     const egress = setting(env, "egress", "") !== "false";
-    const error = settingsError(mode, failMode, borderline, maxBytes, judge, setting(env, "judgeUrl", "") !== "", ai);
+    let error = settingsError(mode, failMode, borderline, maxBytes, judge, setting(env, "judgeUrl", "") !== "", ai);
+    if (policyMode !== "enforce" || policyFail !== "closed") error = "Invalid policy";
     return `{"error":${JSON.stringify(error)},"mode":${JSON.stringify(mode)},"failMode":${JSON.stringify(failMode)},"borderlineAction":${JSON.stringify(borderline)},"judge":${JSON.stringify(judge)},"backend":${JSON.stringify(backend)},"egress":${egress}}`;
 }
 

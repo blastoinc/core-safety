@@ -165,8 +165,8 @@ export function createApp(o: Config = {}) {
     if (route === "policy")
       return Response.json({
         ...policy,
-        mode: o.mode ?? policy.mode,
-        failMode: o.failMode ?? policy.failMode,
+        mode: o.mode ?? "enforce",
+        failMode: o.failMode ?? "closed",
         borderlineAction: o.borderlineAction ?? policy.borderlineAction,
         backend: o.backend?.name ?? policy.local,
       });
