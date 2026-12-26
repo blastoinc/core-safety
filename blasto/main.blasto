@@ -8,7 +8,7 @@ import { maxUpload, printable, uploadKind, htmlStep, pdfStep, pdfString } from "
 import { Mapping, Votes, backendKind, guardBody, labelNames, guardReply, replyText, ensembleReviews } from "./classifier.blasto";
 import { Ballot, judgeProvider, judgeLimit, judgePrompt, validVote, tally } from "./judge.blasto";
 import { timestamp, live, trustKey, keySource, signatureHex, headerReady, digestHex, hashEntries, nearest, distance, helplinesReady, packRulesReady, recordReady, installReady, bundleStatus, commandPlan, feedReady, feedError } from "./bundles.blasto";
-import { route, fast, payload, Body, validate, origin, requestPlan, contentDirection, untrustedContent, denial, forgedHeaders, forwardPlan, streamed, socketUpgrade, settingsError, settings, limits, bundleSettings, workerRoute, frontier, pairFamily } from "./gateway.blasto";
+import { route, fast, payload, Body, validate, origin, requestPlan, contentDirection, untrustedContent, denial, forgedHeaders, forwardPlan, streamed, socketUpgrade, settingsError, settings, policyDefaults, limits, bundleSettings, workerRoute, frontier, pairFamily } from "./gateway.blasto";
 import { moderationPlan, moderationResult, moderationReply } from "./api.blasto";
 import { Notice, refusal, eventData, eventText, streamWindow, streamStep } from "./proxy.blasto";
 import { statement } from "./attestation.blasto";
@@ -44,6 +44,7 @@ function main(op: string, value: string, option: string, @stdin input: string): 
     if (op === "printable") { console.log(printable(input)); }
     if (op === "upload-kind") { console.log(uploadKind(value, option)); }
     if (op === "limits") { console.log(limits(maxUpload())); }
+    if (op === "policy-defaults") { console.log(policyDefaults()); }
     if (op === "traits") { console.log(traits(input)); }
     if (op === "signals") { console.log(turnSignals(input)); }
     if (op === "classify") { console.log(heuristic(value + input)); }
@@ -516,11 +517,12 @@ test(borderline("other", "S1") === "block");
 
 // Read the settings that a deployment starts with.
 function start(env: string, name: string, ai: boolean): string {
-    const policy = `{"mode":"enforce","failMode":"open","cloudflare":"cloud","local":"here"}`;
+    const policy = `{"mode":"enforce","failMode":"closed","cloudflare":"cloud","local":"here"}`;
     return textOf(member(settings(env, policy, "", ai), name));
 }
 
 test(start("{}", "error", false) === "");
+test(policyDefaults() === `{"mode":"enforce","failMode":"closed"}`);
 test(start("{}", "mode", false) === "enforce");
 test(start("{}", "failMode", false) === "closed");
 test(start("{}", "borderlineAction", false) === "allow_and_log");
@@ -528,11 +530,15 @@ test(start("{}", "backend", false) === "here");
 test(start("{}", "backend", true) === "cloud");
 test(start(`{"mode":""}`, "error", false) === "Invalid policy");
 test(start(`{"mode":"shadow"}`, "mode", false) === "shadow");
+test(start(`{"failMode":"open"}`, "failMode", false) === "open");
 test(start(`{"judge":"openai","judgeUrl":""}`, "error", false) === "Missing judge URL");
 test(member(settings("{}", "{}", "", false), "egress") === "true");
 test(member(settings(`{"egress":"false"}`, "{}", "", false), "egress") === "false");
 test(start("{}", "other", false) === "");
 test(textOf(member(settings("{}", "{}", "", false), "error")) === "Invalid policy");
+test(textOf(member(settings("{}", `{"mode":"shadow","failMode":"closed"}`, "", false), "error")) === "Invalid policy");
+test(textOf(member(settings("{}", `{"mode":"enforce","failMode":"open"}`, "", false), "error")) === "Invalid policy");
+test(textOf(member(settings(`{"mode":"shadow"}`, `{"mode":"shadow","failMode":"closed"}`, "", false), "error")) === "Invalid policy");
 test(limits(maxUpload()) === `{"upload":10485760,"event":1048576,"classifier":10000,"judge":3000}`);
 test(moderationPlan(false, "", false, "", true, false) === `{"direction":"request","id":null,"untrusted":true}`);
 test(moderationPlan(false, "response", false, "\"a\"", false, false) === `{"direction":"response","id":"conversation:a","untrusted":false}`);

@@ -2,7 +2,7 @@
 
 Core Safety is always on as the front door for every Blasto Core deployment. Third-party AI applications can choose whether to adopt it.
 
-The default mode is `enforce`. Keep it in every Blasto Core deployment. The gateway withholds blocked traffic and returns supportive S4 messages. S1 detections always block in every mode. No judge can override them.
+The default mode is `enforce`. The default fail mode is `closed`. Keep both in every Blasto Core deployment. The policy file must keep these values. The gateway withholds blocked traffic and returns supportive S4 messages. S1 detections always block in every mode. No judge can override them. The SDKs, CLI and middleware have no mode switch.
 
 Only operators evaluating third-party deployments should explicitly set `CORE_SAFETY_MODE=shadow`. In that mode the gateway allows other would-be denials and records `shadow_log`. Remove the override after evaluation and verify `enforce` at `GET /v1/policy`.
 

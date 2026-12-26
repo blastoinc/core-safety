@@ -1,6 +1,6 @@
 import defaults from "../../../policies/default-policy.json" with { type: "json" };
 import { runBlasto } from "../../blasto-runtime.js";
-import { ask, flag, limits, list, parse, yes } from "../../host.js";
+import { ask, flag, limits, list, parse, policyDefaults, yes } from "../../host.js";
 import { compile, fresh, type Rulepack } from "../bundles/index.js";
 import { backend } from "../classifier/index.js";
 import { type Judge, vote } from "../judge/runtime-judge.js";
@@ -62,8 +62,8 @@ export function engine(o: Options = {}) {
   const extra = pack ? compile(pack) : [];
   const store = o.store ?? new MemoryStore(),
     model = o.backend ?? backend(defaults.local);
-  const mode = o.mode ?? defaults.mode,
-    failMode = o.failMode ?? defaults.failMode,
+  const mode = o.mode ?? policyDefaults.mode,
+    failMode = o.failMode ?? policyDefaults.failMode,
     judges = o.judges ?? [],
     timeout = o.timeout ?? limits.classifier;
   if (judges.length && !yes(runBlasto("judge-limit", String(judges.length))))

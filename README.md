@@ -2,7 +2,7 @@
 
 **Core Safety is always on as the front door for every Blasto Core deployment.** Third-party AI applications can choose whether to adopt it. The gateway screens prompts, files, model replies and tool calls in Node and Cloudflare Workers. Apache-2.0. [Español](docs/es/README.md)
 
-The default mode is `enforce`. S1 detections always block. By default, classifier failures stop content requests and borderline cases pass with a logged decision. Only operators evaluating third-party deployments should explicitly set `CORE_SAFETY_MODE=shadow`. See [policy](docs/policy.md).
+The default mode is `enforce`. S1 detections always block. By default, classifier failures stop content requests and borderline cases pass with a logged decision. These defaults stay fixed. The SDKs and CLI have no mode switch. Only operators evaluating third-party deployments should explicitly set `CORE_SAFETY_MODE=shadow`. See [policy](docs/policy.md).
 
 Rules check English and Spanish, including common disguises. A pluggable safety classifier handles context. An optional runtime judge can assess uncertain results. This project ships no weights, creates no datasets and trains no models. See [architecture](docs/architecture.md), [categories](docs/taxonomy.md) and [model terms](NOTICE).
 

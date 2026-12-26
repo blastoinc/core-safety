@@ -6,7 +6,7 @@ import type { BundleInfo } from "../engine/bundles/store.js";
 import { type Decision, engine, type Options } from "../engine/combine/decision.js";
 import { extract } from "../engine/prefilter/upload-extractor.js";
 import { deadline, type Input } from "../engine/types.js";
-import { ask, flag, json, limits, list, oneOf, traits, yes } from "../host.js";
+import { ask, flag, json, limits, list, oneOf, policyDefaults, traits, yes } from "../host.js";
 import { screenStream } from "../proxy/provider.js";
 
 export interface Config extends Options {
@@ -165,8 +165,8 @@ export function createApp(o: Config = {}) {
     if (route === "policy")
       return Response.json({
         ...policy,
-        mode: o.mode ?? policy.mode,
-        failMode: o.failMode ?? policy.failMode,
+        mode: o.mode ?? policyDefaults.mode,
+        failMode: o.failMode ?? policyDefaults.failMode,
         borderlineAction: o.borderlineAction ?? policy.borderlineAction,
         backend: o.backend?.name ?? policy.local,
       });

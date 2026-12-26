@@ -11,6 +11,8 @@ it("keeps spec/core-safety.blasto.json identical to the root .blastospec", () =>
 it("keeps the version 2 moderation contract in the spec", () => {
   expect(spec.version).toBe(2);
   expect(spec.operation).toBe("safety.moderations.v1");
+  expect(spec.revision).toBe(4);
+  expect(spec.purpose).toContain("Policy stays enforce and fail closed.");
   expect(spec.examples.length).toBeGreaterThan(0);
 });
 

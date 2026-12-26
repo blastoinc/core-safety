@@ -16,7 +16,7 @@ node dist/src/cli.js serve
 
 Salvo `serve`, estos comandos también aceptan `--bundle-dir` y `--public-key`. Indique una clave pública Ed25519 en formato JWK o en base64url sin relleno, o la ruta de un archivo con cualquiera de esos formatos. Configure juntas las dos variables del almacén. El servidor verifica los paquetes al arrancar. Puede instalar una sola clase de paquete. Si falta el almacén, falla la lectura o la validación de la firma o del formato, o caduca un paquete, el servidor no arranca. Si caduca durante el uso, se detienen las comprobaciones afectadas. Mantenga el reloj en hora.
 
-Compruebe en `GET /v1/policy` que el modo sea `enforce`. Use siempre Core Safety como punto de entrada de Blasto Core. El sistema bloquea S1 en todos los modos.
+Compruebe en `GET /v1/policy` que el modo sea `enforce` y que `failMode` sea `closed`. Use siempre Core Safety como punto de entrada de Blasto Core. El sistema bloquea S1 en todos los modos.
 
 ## Actualizaciones con conexión
 

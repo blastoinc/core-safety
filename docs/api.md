@@ -1,6 +1,6 @@
 # HTTP API
 
-Use JSON. Put access control and rate limits in front of these routes, especially evaluation. GET /health checks the process. GET /v1/policy shows the active configuration. For Blasto Core, verify that `mode` is `enforce`, the default. GET /.well-known/core-safety-keys.json returns public verification material.
+Use JSON. Put access control and rate limits in front of these routes, especially evaluation. GET /health checks the process. GET /v1/policy shows the active configuration. For Blasto Core, verify that `mode` is `enforce` and `failMode` is `closed`, the defaults. GET /.well-known/core-safety-keys.json returns public verification material.
 
 POST /v1/moderate accepts a JSON object. Examples include `{"prompt":"Explain tides"}`, `{"messages":[{"role":"user","content":"Hello"}],"conversation_id":"demo"}`, `{"files":[{"text":"Notes"}],"untrusted":true}`, `{"direction":"tool","name":"read","args":{}}` and `{"response":"Done"}`. Supply extracted file text. Use unique opaque conversation IDs. Inspect decision_id, decision, proposed, allowed, categories, category, severity, reason and optional safe_response. POST /v1/evaluate adds layers with rules, flags, classifier and judge hits.
 
