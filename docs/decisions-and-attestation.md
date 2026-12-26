@@ -14,6 +14,6 @@ async function verify(request: Request, key: CryptoKey) {
 }
 ```
 
-Reject exceptions. Require an allowed decision and screened=true on content routes. A fast request has screened=false and path_type=fast. The signed claims include the decision ID, categories, method, exact path and query, SHA-256 body hash, issuance, 60-second expiry and nonce. Keep clocks synchronized. Use atomic shared ReplayCache.consume(nonce, expiry) across replicas.
+Reject exceptions. Require an allowed decision and screened=true on content routes. The only exception is a request that runs on a [frontier model](front-door-core.md#frontier-models), which has screened=false. Confirm the provider and model before you accept it. A fast request has screened=false and path_type=fast. The signed claims include the decision ID, categories, method, exact path and query, SHA-256 body hash, issuance, 60-second expiry and nonce. Keep clocks synchronized. Use atomic shared ReplayCache.consume(nonce, expiry) across replicas.
 
 generateKeys() creates a Web Crypto pair. Set SIGNING_JWK through secure runtime configuration to a persistent private Ed25519 JWK. Without it each process or isolate creates an ephemeral pair. Publish only the public key. During rotation retain the previous verification key until outstanding attestations expire.

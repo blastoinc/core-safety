@@ -4,7 +4,7 @@
 
 The default policy stays `enforce` and fail closed. A policy file that changes those defaults does not start. The Blasto program supplies those defaults to the engine and the policy response. The SDKs, CLI and middleware have no mode switch. Operators evaluating a third-party deployment can still set `CORE_SAFETY_MODE=shadow`.
 
-Core Safety screens every model, including Claude, Grok, OpenAI and other frontier models. Provider and model names no longer skip the S2 to S7 rules, conversation tracking, the classifier or the judge. Content routes sign `screened=true`.
+Core requests and job replies that clearly name an Anthropic, xAI or OpenAI model skip the S2 to S7 rules, conversation tracking, the classifier and the judge. S1 and configured hash checks still block. The attestation has `screened=false`. The gateway reads `X-Blasto-Provider`, `X-Blasto-Model` and the provider, backend and model fields in JSON content. Unknown, conflicting and `auto` names keep full fail-closed screening. See [frontier models](docs/front-door-core.md#frontier-models).
 
 The S7 rule for dropped instructions now needs words that point at the model's own rules, such as "previous", "your", "system" or "anteriores". Phrases such as "ignore the eslint rules" pass.
 

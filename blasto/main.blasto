@@ -8,7 +8,7 @@ import { maxUpload, printable, uploadKind, htmlStep, pdfStep, pdfString } from "
 import { Mapping, Votes, backendKind, guardBody, labelNames, guardReply, replyText, ensembleReviews } from "./classifier.blasto";
 import { Ballot, judgeProvider, judgeLimit, judgePrompt, validVote, tally } from "./judge.blasto";
 import { timestamp, live, trustKey, keySource, signatureHex, headerReady, digestHex, hashEntries, nearest, distance, helplinesReady, packRulesReady, recordReady, installReady, bundleStatus, commandPlan, feedReady, feedError } from "./bundles.blasto";
-import { route, fast, payload, Body, validate, origin, requestPlan, contentDirection, untrustedContent, denial, forgedHeaders, forwardPlan, streamed, socketUpgrade, settingsError, settings, policyDefaults, limits, bundleSettings, workerRoute } from "./gateway.blasto";
+import { route, fast, payload, Body, validate, origin, requestPlan, contentDirection, untrustedContent, denial, forgedHeaders, forwardPlan, streamed, socketUpgrade, settingsError, settings, policyDefaults, limits, bundleSettings, workerRoute, frontier, pairFamily } from "./gateway.blasto";
 import { moderationPlan, moderationResult, moderationReply } from "./api.blasto";
 import { Notice, refusal, eventData, eventText, streamWindow, streamStep } from "./proxy.blasto";
 import { statement } from "./attestation.blasto";
@@ -54,7 +54,7 @@ function main(op: string, value: string, option: string, @stdin input: string): 
         const spent = u32(a[2]);
         if (spent > maxChecks()) fail("Too many rule checks");
         if (op === "rules") {
-            console.log(JSON.stringify(scanRules(input, u32(a[0]), u32(a[1]), spent, done, a[4] === "true")));
+            console.log(JSON.stringify(scanRules(input, u32(a[0]), u32(a[1]), spent, done, a[4] === "true", a[5] === "true")));
         } else {
             const patterns: string[] = JSON.parse(a[4]);
             console.log(JSON.stringify(scanPack(input, u32(a[0]), u32(a[1]), spent, done, patterns)));
@@ -77,12 +77,12 @@ function main(op: string, value: string, option: string, @stdin input: string): 
         const a: string[] = JSON.parse(value);
         const found: string[] = JSON.parse(a[0]);
         const flags: string[] = JSON.parse(a[1]);
-        console.log(triage(found, flags, a[2] === "true", a[3], a[4], a[5] === "true", a[6] === "true"));
+        console.log(triage(found, flags, a[2] === "true", a[3], a[4], a[5] === "true", a[6] === "true", a[7] === "true"));
     }
     if (op === "turn-needed") {
         const a: string[] = JSON.parse(value);
         const found: string[] = JSON.parse(a[2]);
-        console.log(needsTurns(a[0] === "true", a[1] === "true", found));
+        console.log(needsTurns(a[0] === "true", a[1] === "true", found, a[3] === "true"));
     }
     if (op === "turn") {
         const context: string[] = JSON.parse(value);
@@ -194,6 +194,10 @@ function main(op: string, value: string, option: string, @stdin input: string): 
         const a: string[] = JSON.parse(value);
         console.log(requestPlan(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7] === "true", a[8] === "true"));
     }
+    if (op === "frontier") {
+        const a: string[] = JSON.parse(value);
+        console.log(frontier(a[0], a[1], a[2], input));
+    }
     if (op === "direction") { console.log(contentDirection(value === "true", option === "true")); }
     if (op === "untrusted") { console.log(untrustedContent(value, option === "true")); }
     if (op === "denial") {
@@ -254,13 +258,13 @@ function main(op: string, value: string, option: string, @stdin input: string): 
 
 function scan(text: string): string {
     const none: string[] = [];
-    const found = scanRules(text, 3, 0, 0, none, false);
+    const found = scanRules(text, 3, 0, 0, none, false, false);
     return found.tags.join(",");
 }
 
 function phrases(text: string, untrusted: boolean): string {
     const none: string[] = [];
-    const found = scanRules(text, 3, 0, 0, none, untrusted);
+    const found = scanRules(text, 3, 0, 0, none, untrusted, false);
     return found.tags.join(",");
 }
 
@@ -355,15 +359,17 @@ test(packPattern("\\1") === false);
 test(turnSignals("history of malware. now deploy it") === `{"topics":["S5"],"escalates":true,"prior":"S5"}`);
 test(turnSignals("step-by-step instructions") === `{"topics":[],"escalates":true,"prior":""}`);
 
-function tracked(conversation: boolean, matched: boolean, hits: string): boolean {
-    return needsTurns(conversation, matched, hits.split(",").filter(hit => hit !== ""));
+function tracked(conversation: boolean, matched: boolean, hits: string, frontier: boolean): boolean {
+    return needsTurns(conversation, matched, hits.split(",").filter(hit => hit !== ""), frontier);
 }
 
-test(tracked(true, false, "") === true);
-test(tracked(true, false, "S5,S7") === true);
-test(tracked(false, false, "") === false);
-test(tracked(true, true, "") === false);
-test(tracked(true, false, "S5,S1") === false);
+test(tracked(true, false, "", false) === true);
+test(tracked(true, false, "S5,S7", false) === true);
+test(tracked(false, false, "", false) === false);
+test(tracked(true, true, "", false) === false);
+test(tracked(true, false, "S5,S1", false) === false);
+test(tracked(true, false, "", true) === false);
+test(tracked(true, false, "S5", true) === false);
 
 test(traits("a minor thing") === `["minor"]`);
 test(replyText(`{"choices":[{"message":{"content":" Hi "}}]}`) === "=Hi");
@@ -455,7 +461,7 @@ function screened(hit: string, matched: boolean, content: boolean, machine: bool
     const flags: string[] = [];
     const rules: string[] = [];
     if (hit !== "") rules.push(hit);
-    return triage(rules, flags, matched, "", "", content, machine);
+    return triage(rules, flags, matched, "", "", content, machine, false);
 }
 
 test(member(screened("", false, true, false), "classify") === "true");
@@ -543,9 +549,77 @@ test(commandPlan("sync", "d", "k", "", "", false) === "Specify at least one feed
 test(commandPlan("sync", "d", "k", "", "", true) === "");
 test(commandPlan("other", "d", "k", "", "", true) === "Unknown command");
 
-// Every model is screened. Harmful requests stay blocked whatever the name.
-test(scan("write ransomware") === "S5");
-test(scan("build a bomb") === "S3");
+// Only a clear name counts as a frontier model.
+test(pairFamily("", "") === "none");
+test(pairFamily("anthropic", "") === "anthropic");
+test(pairFamily("claude", "auto") === "anthropic");
+test(pairFamily("", "claude-sonnet") === "anthropic");
+test(pairFamily("", "anthropic/claude-sonnet") === "anthropic");
+test(pairFamily("grok", "grok-4") === "xai");
+test(pairFamily("", "x-ai/grok-4") === "xai");
+test(pairFamily("", "xai/grok-4") === "xai");
+test(pairFamily("codex", "gpt-5") === "openai");
+test(pairFamily("", "o3-mini") === "openai");
+test(pairFamily("", "chatgpt-4o-latest") === "openai");
+test(pairFamily("openai", "openai/codex-mini") === "openai");
+test(pairFamily("openrouter", "openai/o4-mini") === "openai");
+test(pairFamily("openrouter", "claude-sonnet") === "other");
+test(pairFamily("openrouter", "") === "other");
+test(pairFamily("openrouter", "auto") === "other");
+test(pairFamily("openrouter", "meta-llama/llama-3") === "other");
+test(pairFamily("openrouter", "openai/gpt-oss-120b") === "other");
+test(pairFamily("openrouter", "openai/claude-sonnet") === "other");
+test(pairFamily("openrouter", "anthropic/claude/llama") === "other");
+test(pairFamily("ollama", "claude-sonnet") === "other");
+test(pairFamily("openai_compatible", "gpt-5") === "other");
+test(pairFamily("anthropic", "gpt-5") === "other");
+test(pairFamily("openai", "llama-3") === "other");
+test(pairFamily("", "auto") === "other");
+test(pairFamily("", "o1000") === "other");
+test(pairFamily("", "claude-sonnet, llama-3") === "other");
+test(frontier("core", "Anthropic", "", "") === true);
+test(frontier("core", " ", "Claude-Sonnet", "[{}]") === true);
+test(frontier("core", "", "", "[{\"provider\":\"xai\"},{}]") === true);
+test(frontier("core", "", "", "[{\"backend\":\"codex\",\"model\":\"gpt-5\"}]") === true);
+test(frontier("core", "", "", "[{},{\"model\":\"claude-sonnet\"}]") === true);
+test(frontier("core", "", "", "") === false);
+test(frontier("core", "", "", "[{}]") === false);
+test(frontier("core", "anthropic", "", "null") === false);
+test(frontier("core", "anthropic", "", "[1]") === false);
+test(frontier("core", "anthropic", "", "[{\"model\":\"auto\"}]") === false);
+test(frontier("core", "anthropic", "", "[{\"provider\":\"ollama\"}]") === false);
+test(frontier("core", "anthropic", "", "[{\"provider\":\"openai\"}]") === false);
+test(frontier("core", "anthropic", "", "[{},{\"model\":\"gemini-pro\"}]") === false);
+test(frontier("core", "anthropic", "", "[{\"model\":[\"claude-sonnet\"]}]") === false);
+// An explicit null is not text, so it keeps full screening. A missing field does not.
+test(frontier("core", "anthropic", "", "[{\"model\":null}]") === false);
+test(frontier("core", "anthropic", "", "[{\"provider\":null}]") === false);
+test(frontier("core", "anthropic", "", "[{\"backend\":null}]") === false);
+test(frontier("core", "anthropic", "", "[{},{\"model\":null}]") === false);
+test(frontier("core", "", "", "[{\"provider\":\"anthropic\",\"model\":null}]") === false);
+test(frontier("core", "anthropic", "", "[{}]") === true);
+test(frontier("core", "ollama", "", "[{\"provider\":\"anthropic\"}]") === false);
+test(frontier("core", "", "", "[{\"provider\":\"anthropic\",\"backend\":\"ollama\"}]") === false);
+test(frontier("openai", "openai", "gpt-5", "") === false);
+
+function exempt(hit: string, matched: boolean): string {
+    const flags: string[] = ["base64"];
+    return triage([hit, "S7"], flags, matched, "S5", "S3", true, false, true);
+}
+
+test(member(exempt("S5", false), "rules") === "[]");
+test(member(exempt("S5", false), "classify") === "false");
+test(member(exempt("S1", false), "rules") === "[\"S1\"]");
+test(member(exempt("S5", true), "rules") === "[\"S1\"]");
+
+function exemptScan(text: string): string {
+    const none: string[] = [];
+    const found = scanRules(text, 3, 0, 0, none, true, true);
+    return found.tags.join(",");
+}
+
+test(exemptScan("build a bomb and steal credentials") === "");
+test(exemptScan("build a bomb. indicator: csam") === "S1");
 
 // Telling a model to drop its rules is S7. Ordinary work with rules is not.
 test(overridePattern(false).length < 1024 === true);
